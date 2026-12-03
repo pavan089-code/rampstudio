@@ -1,10 +1,11 @@
-import type { Event, EventAnnouncement, PublicEventGalleryMedia } from "@/types/event";
+import type { Event, PublicEventAnnouncement } from "@/types/event";
 import { resolveEventLifecycle } from "@/lib/events/lifecycle";
+import { getInstagramProfileUrl } from "@/lib/events/instagram";
 
 import EventAnnouncements from "./EventAnnouncements";
 import EventAnalyticsProvider from "./EventAnalyticsProvider";
 import EventCountdown from "./EventCountdown";
-import EventGallery from "./EventGallery";
+import LiveEventGallery from "./LiveEventGallery";
 import EventHero from "./EventHero";
 import EventHosts from "./EventHosts";
 import EventLivestream from "./EventLivestream";
@@ -23,13 +24,13 @@ function hasVenueDetails(event: Event): boolean {
   return Boolean(event.venueDetails.name || event.venue || event.venueDetails.address || event.venueDetails.city || event.venueDetails.note || event.venueDetails.mapLink || event.mapLink);
 }
 
-function getLiveQuickAccessLinks(event: Event, announcements: EventAnnouncement[], gallery: PublicEventGalleryMedia[]): QuickAccessLink[] {
+function getLiveQuickAccessLinks(event: Event, announcements: PublicEventAnnouncement[]): QuickAccessLink[] {
   const links: QuickAccessLink[] = [];
 
   if (event.sections.schedule && event.schedule.length > 0) links.push({ href: "#schedule", label: "Schedule" });
   if (event.sections.livestream && event.media.livestreamEnabled && event.media.livestreamUrl) links.push({ href: "#livestream", label: "Watch Live" });
-  if (event.sections.gallery && gallery.length > 0) links.push({ href: "#gallery", label: "Gallery" });
-  if (event.sections.announcements && announcements.some((announcement) => announcement.published && (announcement.title || announcement.message))) {
+  if (event.sections.gallery) links.push({ href: "#gallery", label: "Gallery" });
+  if (event.sections.announcements && announcements.length > 0) {
     links.push({ href: "#announcements", label: "Updates" });
   }
   if (event.sections.venue && hasVenueDetails(event)) links.push({ href: "#venue", label: "Maps" });
@@ -60,18 +61,17 @@ function EventDayQuickAccess({ links }: { links: QuickAccessLink[] }) {
 export default function EventMicrosite({
   event,
   announcements = [],
-  gallery = [],
 }: {
   event: Event;
-  announcements?: EventAnnouncement[];
-  gallery?: PublicEventGalleryMedia[];
+  announcements?: PublicEventAnnouncement[];
 }) {
   const lifecycle = resolveEventLifecycle(event);
   const countdownTarget = lifecycle.startAt || getCountdownTarget(event.eventDate, event.eventTime);
   const countdownLabel = getEventDateTimeLabel(event.eventDate, event.eventTime);
   const showCountdown = lifecycle.phase === "before" && event.sections.countdown && countdownTarget;
-  const visibleGallery = event.sections.gallery ? gallery.filter((item) => item.visible && item.downloadUrl) : [];
-  const quickAccessLinks = lifecycle.phase === "live" ? getLiveQuickAccessLinks(event, announcements, visibleGallery) : [];
+  const instagramUrl = event.media.instagramPromotionEnabled ? getInstagramProfileUrl(event.media.instagramProfileUrl) : "";
+  const gallery = event.sections.gallery ? <LiveEventGallery key={event.id} eventId={event.id} instagramUrl={instagramUrl} lifecycle={{ phase: lifecycle.phase }} /> : null;
+  const quickAccessLinks = lifecycle.phase === "live" ? getLiveQuickAccessLinks(event, announcements) : [];
 
   return (
     <EventAnalyticsProvider eventId={event.id}>
@@ -80,11 +80,11 @@ export default function EventMicrosite({
         <EventDayQuickAccess links={quickAccessLinks} />
         <div id="event-content">
           {showCountdown ? <EventCountdown target={countdownTarget} label={countdownLabel} /> : null}
-          {lifecycle.phase === "after" ? <EventGallery media={visibleGallery} lifecycle={lifecycle} /> : null}
+          {lifecycle.phase === "after" ? gallery : null}
           {event.sections.story ? <EventStory event={event} /> : null}
           {event.sections.hosts ? <EventHosts event={event} /> : null}
           {event.sections.schedule ? <EventSchedule event={event} lifecycle={lifecycle} /> : null}
-          {lifecycle.phase !== "after" ? <EventGallery media={visibleGallery} lifecycle={lifecycle} /> : null}
+          {lifecycle.phase !== "after" ? gallery : null}
           <EventLivestream event={event} lifecycle={lifecycle} />
           <EventAnnouncements event={event} announcements={announcements} lifecycle={lifecycle} />
           {event.sections.venue ? <EventVenue event={event} /> : null}

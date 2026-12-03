@@ -1,20 +1,17 @@
 "use client";
 
-import { Download, Edit2, Image as ImageIcon, Loader2, Save, Trash2, Upload, X } from "lucide-react";
+import { Download, Edit2, Loader2, Save, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useState, type ChangeEvent } from "react";
-import { deleteObject, getDownloadURL, ref, uploadBytesResumable } from "firebase/storage";
-import type { UploadTaskSnapshot } from "firebase/storage";
 
 import { useAdminClientAuth } from "@/hooks/useAuth";
-import { storage } from "@/lib/firebase";
+import { getGalleryMediaUrl } from "@/lib/events/gallery-url";
 import {
   EventGalleryService,
   EVENT_GALLERY_MAX_BATCH_SIZE,
   EVENT_GALLERY_MAX_FILE_SIZE,
-  getGalleryStoragePath,
   validateGalleryFiles,
 } from "@/lib/events";
-import type { EventGalleryMedia, EventGalleryMediaInput } from "@/types/event";
+import type { EventGalleryMedia } from "@/types/event";
 
 const inputClass = "field-surface w-full px-4 py-3";
 const textareaClass = `${inputClass} min-h-24 resize-y`;
@@ -22,6 +19,9 @@ const textareaClass = `${inputClass} min-h-24 resize-y`;
 type UploadStatus = {
   id: string;
   fileName: string;
+  file: File;
+  order: number;
+  downloadEnabled: boolean;
   progress: number;
   state: "uploading" | "saving" | "complete" | "error";
   message: string;
@@ -41,22 +41,6 @@ function formatBytes(size: number): string {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function getImageDimensions(file: File): Promise<{ width: number; height: number }> {
-  return new Promise((resolve) => {
-    const url = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve({ width: image.naturalWidth || 0, height: image.naturalHeight || 0 });
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({ width: 0, height: 0 });
-    };
-    image.src = url;
-  });
-}
-
 function toEditState(media: EventGalleryMedia): EditState {
   return {
     caption: media.caption,
@@ -71,6 +55,7 @@ export default function EventGalleryManager({ eventId }: { eventId: string }) {
   const [media, setMedia] = useState<EventGalleryMedia[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [allowBatchDownloads, setAllowBatchDownloads] = useState(false);
   const [error, setError] = useState("");
   const [uploadStatuses, setUploadStatuses] = useState<UploadStatus[]>([]);
   const [editingId, setEditingId] = useState("");
@@ -102,70 +87,26 @@ export default function EventGalleryManager({ eventId }: { eventId: string }) {
     setUploadStatuses((current) => current.map((item) => item.id === id ? { ...item, ...update } : item));
   }
 
-  async function uploadOne(file: File, order: number): Promise<void> {
-    const mediaId = EventGalleryService.createMediaId(eventId);
-    const uploadId = `${mediaId}-${file.name}`;
-    const storagePath = getGalleryStoragePath(eventId, mediaId, file.name);
-    const storageRef = ref(storage, storagePath);
-
-    setUploadStatuses((current) => [...current, { id: uploadId, fileName: file.name, progress: 0, state: "uploading", message: "Uploading" }]);
-
+  async function uploadOne({ file, order, downloadEnabled, id: uploadId }: UploadStatus): Promise<void> {
+    setUploadStatus(uploadId, { progress: 0, state: "uploading", message: "Uploading" });
     try {
-      const dimensions = await getImageDimensions(file);
-      const snapshot = await new Promise<UploadTaskSnapshot>((resolve, reject) => {
-        const task = uploadBytesResumable(storageRef, file, {
-          contentType: file.type,
-          customMetadata: { eventId, mediaId },
-        });
-
-        task.on(
-          "state_changed",
-          (nextSnapshot) => {
-            const progress = nextSnapshot.totalBytes > 0 ? Math.round((nextSnapshot.bytesTransferred / nextSnapshot.totalBytes) * 100) : 0;
-            setUploadStatus(uploadId, { progress });
-          },
-          reject,
-          () => resolve(task.snapshot),
-        );
-      });
-
-      setUploadStatus(uploadId, { state: "saving", message: "Saving details", progress: 100 });
-      const downloadUrl = await getDownloadURL(snapshot.ref);
-      const input: EventGalleryMediaInput = {
-        storagePath,
-        downloadUrl,
-        fileName: file.name,
-        contentType: file.type,
-        size: file.size,
-        width: dimensions.width,
-        height: dimensions.height,
-        caption: "",
-        altText: "",
-        order,
-        visible: true,
-        downloadEnabled: false,
-      };
-
-      try {
-        await EventGalleryService.create(eventId, mediaId, input);
-        setUploadStatus(uploadId, { state: "complete", message: "Uploaded" });
-      } catch (metadataError) {
-        await deleteObject(storageRef).catch(() => undefined);
-        throw metadataError;
-      }
+      const message = await EventGalleryService.upload(eventId, file, { order, downloadEnabled },
+        (progress) => setUploadStatus(uploadId, { progress }),
+        () => setUploadStatus(uploadId, { state: "saving", message: "Verifying photo", progress: 100 }),
+      );
+      setUploadStatus(uploadId, { progress: 100, state: "complete", message });
     } catch (uploadError) {
       setUploadStatus(uploadId, {
         state: "error",
         message: uploadError instanceof Error ? uploadError.message : "Upload failed",
       });
-      throw uploadError;
     }
   }
 
   async function uploadFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (files.length === 0) return;
+    if (!files.length || uploading || status !== "authenticated") return;
 
     const validationErrors = validateGalleryFiles(files);
     if (validationErrors.length > 0) {
@@ -175,16 +116,23 @@ export default function EventGalleryManager({ eventId }: { eventId: string }) {
 
     setError("");
     setUploading(true);
-    setUploadStatuses([]);
+    const batch = files.map((file, index): UploadStatus => ({
+      id: crypto.randomUUID(), file, fileName: file.name, order: media.length + index,
+      downloadEnabled: allowBatchDownloads,
+      progress: 0, state: "uploading", message: "Queued",
+    }));
+    setUploadStatuses((current) => [...current.filter((item) => item.state === "error"), ...batch]);
     try {
-      for (let index = 0; index < files.length; index += 1) {
-        await uploadOne(files[index], media.length + index);
-      }
-    } catch {
-      setError("Some Gallery images could not be uploaded. Completed uploads remain visible above.");
+      for (const item of batch) await uploadOne(item);
     } finally {
       setUploading(false);
     }
+  }
+
+  async function retryUpload(item: UploadStatus) {
+    if (uploading || status !== "authenticated") return;
+    setUploading(true);
+    try { await uploadOne(item); } finally { setUploading(false); }
   }
 
   function startEdit(item: EventGalleryMedia) {
@@ -239,8 +187,8 @@ export default function EventGalleryManager({ eventId }: { eventId: string }) {
     try {
       await EventGalleryService.delete(eventId, item);
       if (editingId === item.id) cancelEdit();
-    } catch {
-      setError("Unable to delete Gallery image. Storage or metadata may need manual review.");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to delete Gallery image.");
     }
   }
 
@@ -271,23 +219,28 @@ export default function EventGalleryManager({ eventId }: { eventId: string }) {
           <label className="btn-primary inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm">
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
             Select images
-            <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple disabled={uploading} onChange={uploadFiles} className="sr-only" />
+            <input type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple disabled={uploading || status !== "authenticated"} onChange={uploadFiles} className="sr-only" />
           </label>
         </div>
+        <label className="flex min-h-11 w-fit items-center gap-3 text-sm text-white/70">
+          <input type="checkbox" checked={allowBatchDownloads} disabled={uploading} onChange={(event) => setAllowBatchDownloads(event.target.checked)} />
+          Allow guests to download photos in the next batch
+        </label>
 
         {uploadStatuses.length > 0 ? (
           <div className="grid gap-2">
-            {uploadStatuses.map((item) => (
+            {(["uploading", "saving", "complete", "error"] as const).map((state) => uploadStatuses.filter((item) => item.state === state).map((item) => (
               <div key={item.id} className="grid gap-2 border border-white/10 bg-white/[0.025] p-3 text-xs text-white/55">
                 <div className="flex items-center justify-between gap-3">
                   <span className="truncate">{item.fileName}</span>
                   <span className={item.state === "error" ? "text-red-200" : item.state === "complete" ? "text-[var(--accent-soft)]" : "text-white/45"}>{item.message}</span>
                 </div>
+                {item.state === "error" ? <button type="button" disabled={uploading} onClick={() => void retryUpload(item)} className="min-h-11 w-fit border border-white/25 px-4 text-sm">Retry upload</button> : null}
                 <div className="h-1.5 overflow-hidden bg-white/10">
                   <div className="h-full bg-[var(--accent-gold)] transition-all" style={{ width: `${item.progress}%` }} />
                 </div>
               </div>
-            ))}
+            )))}
           </div>
         ) : null}
       </div>
@@ -298,7 +251,7 @@ export default function EventGalleryManager({ eventId }: { eventId: string }) {
 
       {media.length > 0 ? (
         <div className="flex justify-end">
-          <button type="button" onClick={deleteAllMedia} className="inline-flex min-h-11 items-center gap-2 border border-red-300/25 px-4 text-sm text-red-200 transition hover:bg-red-300/10">
+          <button type="button" disabled={uploading} onClick={deleteAllMedia} className="inline-flex min-h-11 items-center gap-2 border border-red-300/25 px-4 text-sm text-red-200 transition hover:bg-red-300/10">
             <Trash2 className="h-4 w-4" /> Delete all Gallery media
           </button>
         </div>
@@ -306,15 +259,20 @@ export default function EventGalleryManager({ eventId }: { eventId: string }) {
 
       <div className="grid gap-4">
         {media.map((item) => (
-          <article key={item.id} className="grid gap-4 border border-white/10 bg-white/[0.025] p-4 lg:grid-cols-[9rem_1fr]">
+          !item.storagePath ? (
+            <article key={item.id} className="border border-white/10 p-4">
+              <p>{item.fileName}</p>
+              <p className="text-sm text-white/50">Storage review required. This gallery record does not have a Firebase Storage photo.</p>
+            </article>
+          ) : item.assetState !== "ready" ? (
+            <article key={item.id} className="flex flex-wrap items-center justify-between gap-3 border border-white/10 p-4">
+              <div><p>{item.fileName}</p><p className="text-sm text-white/50">{item.assetState === "deleting" ? "Deletion incomplete" : "Upload incomplete. Select the same file again to resume."}</p></div>
+              <button type="button" disabled={uploading} onClick={() => void deleteMedia(item)} className="min-h-11 px-3 text-sm text-red-200">{item.assetState === "deleting" ? "Retry deletion" : "Remove upload"}</button>
+            </article>
+          ) : <article key={item.id} className="grid gap-4 border border-white/10 bg-white/[0.025] p-4 lg:grid-cols-[9rem_1fr]">
             <div className="relative aspect-[4/3] overflow-hidden bg-black/30">
-              {item.downloadUrl ? (
-                // Firebase Storage URLs are runtime media; native img avoids broad remote image config changes.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={item.downloadUrl} alt={item.altText || item.caption || item.fileName} loading="lazy" className="h-full w-full object-cover" />
-              ) : (
-                <div className="grid h-full place-items-center text-white/30"><ImageIcon className="h-6 w-6" /></div>
-              )}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`${getGalleryMediaUrl(eventId, item.id)}?preview=1&w=480`} alt={item.altText || item.caption || item.fileName} loading="lazy" className="h-full w-full object-cover" />
             </div>
 
             {editingId === item.id && editState ? (

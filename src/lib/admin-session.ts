@@ -60,5 +60,6 @@ export async function createAdminSession(user: User) {
 }
 
 export async function deleteAdminSession() {
-  await fetch("/api/admin/session", { method: "DELETE" });
+  const response = await fetch("/api/admin/session", { method: "DELETE" });
+  if (!response.ok) throw new Error("Unable to confirm logout. Please try again.");
 }

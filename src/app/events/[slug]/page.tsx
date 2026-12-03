@@ -3,8 +3,8 @@ import { notFound } from "next/navigation";
 
 import EventMicrosite from "@/components/events/public/EventMicrosite";
 import { formatEventDate } from "@/components/events/public/event-formatters";
-import { getPublicEventBySlug, getPublishedAnnouncementsForEvent, getVisibleGalleryForEvent } from "@/lib/events/event-server-service";
-import type { EventAnnouncement, PublicEventGalleryMedia } from "@/types/event";
+import { getPublicEventBySlug, getPublishedAnnouncementsForEvent } from "@/lib/events/event-server-service";
+import type { PublicEventAnnouncement } from "@/types/event";
 
 export const dynamic = "force-dynamic";
 
@@ -29,22 +29,13 @@ export default async function EventPage({ params }: { params: Promise<{ slug: st
   const { slug } = await params;
   const event = await getPublicEventBySlug(slug);
   if (!event) notFound();
-  const [announcements, gallery] = await Promise.all([
-    getPublishedAnnouncementsForEvent(event.id).catch((error): EventAnnouncement[] => {
+  const announcements = await getPublishedAnnouncementsForEvent(event).catch((error): PublicEventAnnouncement[] => {
       console.error("[events/public] Announcement fetch failed", {
         eventId: event.id,
         message: error instanceof Error ? error.message : "Unknown error",
       });
       return [];
-    }),
-    getVisibleGalleryForEvent(event.id).catch((error): PublicEventGalleryMedia[] => {
-      console.error("[events/public] Gallery fetch failed", {
-        eventId: event.id,
-        message: error instanceof Error ? error.message : "Unknown error",
-      });
-      return [];
-    }),
-  ]);
+  });
 
-  return <EventMicrosite event={event} announcements={announcements} gallery={gallery} />;
+  return <EventMicrosite event={event} announcements={announcements} />;
 }

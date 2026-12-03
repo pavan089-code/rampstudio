@@ -47,8 +47,8 @@ export default function DeleteEventPage() {
       await EventService.delete(id);
       router.replace("/admin/events");
       router.refresh();
-    } catch {
-      setError("Unable to delete this event. Please try again.");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to delete this event. Please try again.");
       setDeleting(false);
     }
   }

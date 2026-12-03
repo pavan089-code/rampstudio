@@ -25,9 +25,6 @@ export {
   EVENT_GALLERY_COLLECTION,
   EVENT_GALLERY_MAX_BATCH_SIZE,
   EVENT_GALLERY_MAX_FILE_SIZE,
-  EVENT_GALLERY_STORAGE_ROOT,
-  getGalleryStoragePath,
-  sanitizeGalleryFileName,
   validateGalleryFiles,
 } from "./gallery-service";
 export { generateEventSlug, hasEventValidationErrors, validateEvent } from "./validation";

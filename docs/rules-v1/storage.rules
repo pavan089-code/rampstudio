@@ -1,0 +1,75 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function hasAdminRole(uid) {
+      let user = firestore.get(/databases/(default)/documents/users/$(uid));
+      return user != null && user.data.role in ['super_admin', 'admin'];
+    }
+
+    function isAdmin() {
+      return request.auth != null && hasAdminRole(request.auth.uid);
+    }
+
+    function reservedGalleryUpload(eventId, mediaId, fileName) {
+      let reservation = firestore.get(/databases/(default)/documents/events/$(eventId)/gallery/$(mediaId));
+      return reservation != null && matchesGalleryReservation(reservation.data, eventId, mediaId, fileName);
+    }
+
+    function matchesGalleryReservation(photo, eventId, mediaId, fileName) {
+      return photo.assetState == 'pending'
+        && photo.uploadUid == request.auth.uid && request.time < photo.uploadExpiresAt
+        && !('uploadRecoveredGeneration' in photo)
+        && photo.storagePath == 'events/' + eventId + '/gallery/' + mediaId + '/' + fileName
+        && request.resource.size == photo.size
+        && request.resource.size > 0 && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType == photo.contentType
+        && request.resource.contentType.matches('image/(jpeg|png|webp|avif)')
+        && request.resource.metadata.eventId == eventId && request.resource.metadata.mediaId == mediaId
+        && request.resource.metadata.uploadLeaseId == photo.uploadLeaseId;
+    }
+
+    match /events/{eventId}/gallery/{mediaId}/{fileName} {
+      allow get: if isAdmin();
+      // Creation uses a short-lived, server-owned Firestore reservation. Cleanup uses Admin SDK.
+      allow create: if isAdmin() && reservedGalleryUpload(eventId, mediaId, fileName);
+      allow update, delete: if false;
+    }
+
+    function validLegacyEventImage() {
+      return request.resource.size < 20 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
+    }
+
+    function validLegacyEventVideo() {
+      return request.resource.size < 500 * 1024 * 1024 && request.resource.contentType.matches('video/.*');
+    }
+
+    function validLegacyEventThumbnail() {
+      return request.resource.contentType.matches('image/.*');
+    }
+
+    // Retain direct access for existing event URLs in these legacy public folders.
+    match /event-images/{eventId}/{fileName} {
+      allow get: if true;
+      allow create: if isAdmin() && validLegacyEventImage();
+      allow update: if isAdmin() && validLegacyEventImage();
+      allow delete: if isAdmin();
+    }
+    match /event-videos/{eventId}/{fileName} {
+      allow get: if true;
+      allow create: if isAdmin() && validLegacyEventVideo();
+      allow update: if isAdmin() && validLegacyEventVideo();
+      allow delete: if isAdmin();
+    }
+    match /event-thumbnails/{eventId}/{fileName} {
+      allow get: if true;
+      allow create: if isAdmin() && validLegacyEventThumbnail();
+      allow update: if isAdmin() && validLegacyEventThumbnail();
+      allow delete: if isAdmin();
+    }
+
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}

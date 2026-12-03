@@ -4,6 +4,7 @@ type RateLimitBucket = {
 };
 
 const buckets = new Map<string, RateLimitBucket>();
+let nextCleanup = 0;
 
 export function getRequestIp(headers: Headers): string {
   const forwardedFor = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
@@ -20,6 +21,12 @@ export function checkRateLimit({
   windowMs: number;
 }) {
   const now = Date.now();
+  if (now >= nextCleanup) {
+    for (const [bucketKey, bucket] of buckets) {
+      if (bucket.resetAt <= now) buckets.delete(bucketKey);
+    }
+    nextCleanup = now + 60_000;
+  }
   const existing = buckets.get(key);
 
   if (!existing || existing.resetAt <= now) {

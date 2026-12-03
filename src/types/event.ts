@@ -25,6 +25,7 @@ export type EventAnnouncementStatus = "draft" | "published";
 export type EventGalleryMediaDocument = {
   eventId: string;
   storagePath: string;
+  assetState: "pending" | "ready" | "deleting";
   downloadUrl: string;
   fileName: string;
   contentType: string;
@@ -44,23 +45,8 @@ export type EventGalleryMedia = EventGalleryMediaDocument & { id: string };
 
 export type PublicEventGalleryMedia = Pick<
   EventGalleryMedia,
-  "id" | "downloadUrl" | "fileName" | "width" | "height" | "caption" | "altText" | "order" | "visible" | "downloadEnabled"
+  "id" | "downloadUrl" | "width" | "height" | "caption" | "altText" | "downloadEnabled"
 >;
-
-export type EventGalleryMediaInput = {
-  storagePath: string;
-  downloadUrl: string;
-  fileName: string;
-  contentType: string;
-  size: number;
-  width: number;
-  height: number;
-  caption: string;
-  altText: string;
-  order: number;
-  visible: boolean;
-  downloadEnabled: boolean;
-};
 
 export type EventGalleryMediaUpdate = Partial<Pick<EventGalleryMediaDocument, "caption" | "altText" | "order" | "visible" | "downloadEnabled">>;
 
@@ -125,6 +111,9 @@ export type EventMediaConfig = {
   galleryEnabled: boolean;
   galleryStatus: EventGalleryStatus;
   galleryCoverImage: string;
+  galleryDownloadsEnabled: boolean;
+  instagramPromotionEnabled: boolean;
+  instagramProfileUrl: string;
   livestreamEnabled: boolean;
   livestreamProvider: EventLivestreamProvider;
   livestreamUrl: string;
@@ -189,6 +178,8 @@ export type EventAnnouncementDocument = {
 };
 
 export type EventAnnouncement = EventAnnouncementDocument & { id: string };
+
+export type PublicEventAnnouncement = Pick<EventAnnouncement, "id" | "title" | "message" | "priority">;
 
 export type EventAnnouncementInput = {
   title: string;

@@ -1,14 +1,14 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 
 export type ClientEventAnalyticsType =
   | "page_view"
+  | "qr_scan"
   | "gallery_open"
   | "livestream_open"
   | "map_click"
-  | "share_click"
-  | "photo_download";
+  | "share_click";
 
 type EventAnalyticsContextValue = {
   track: (type: ClientEventAnalyticsType) => void;
@@ -29,14 +29,26 @@ export default function EventAnalyticsProvider({
   eventId: string;
   children: ReactNode;
 }) {
+  const recent = useRef(new Map<string, number>());
   const track = useCallback((type: ClientEventAnalyticsType) => {
+    const key = `ramp:event:${eventId}:${type}`;
+    const once = type === "qr_scan" || type === "page_view";
+    const now = Date.now();
+    const lastTracked = recent.current.get(key);
+    if (lastTracked !== undefined && (once || now - lastTracked < 1500)) return;
+    if (once) {
+      try {
+        if (sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, "1");
+      } catch { /* The current page still deduplicates analytics. */ }
+    }
+    recent.current.set(key, now);
     const body = JSON.stringify({ eventId, type });
 
     try {
       if (navigator.sendBeacon) {
         const blob = new Blob([body], { type: "application/json" });
-        navigator.sendBeacon("/api/events/analytics", blob);
-        return;
+        if (navigator.sendBeacon("/api/events/analytics", blob)) return;
       }
     } catch {
       // Fall through to fetch; analytics must never affect the guest experience.
@@ -51,15 +63,13 @@ export default function EventAnalyticsProvider({
   }, [eventId]);
 
   useEffect(() => {
-    const key = `ramp:event:${eventId}:page_view`;
-    try {
-      if (sessionStorage.getItem(key)) return;
-      sessionStorage.setItem(key, "1");
-    } catch {
-      // Continue with a best-effort page view if session storage is unavailable.
-    }
     track("page_view");
-  }, [eventId, track]);
+  }, [track]);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("source") !== "qr") return;
+    track("qr_scan");
+  }, [track]);
 
   const value = useMemo(() => ({ track }), [track]);
 
