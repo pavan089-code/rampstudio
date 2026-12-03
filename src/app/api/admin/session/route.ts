@@ -4,6 +4,7 @@ import {
   ADMIN_SESSION_COOKIE,
   ADMIN_SESSION_MAX_AGE,
 } from "@/lib/admin-session";
+import { invalidateAdminSession, registerAdminSession } from "@/lib/admin-session-store";
 import { getAdminAuth } from "@/lib/firebase-admin";
 import {
   ensureUserRoleDocument,
@@ -231,9 +232,10 @@ export async function POST(request: NextRequest) {
     let sessionCookie: string;
 
     try {
-      sessionCookie = await adminAuth.createSessionCookie(idToken, {
+      const firebaseCookie = await adminAuth.createSessionCookie(idToken, {
         expiresIn: ADMIN_SESSION_MAX_AGE * 1000,
       });
+      sessionCookie = await registerAdminSession(firebaseCookie);
     } catch (error) {
       return errorResponse({
         status: 500,
@@ -283,7 +285,19 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
+  const cookie = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
+  if (cookie) {
+    try {
+      await invalidateAdminSession(cookie);
+    } catch {
+      return NextResponse.json(
+        { success: false, message: "Unable to confirm logout. Please try again." },
+        { status: 503 }
+      );
+    }
+  }
+
   const response = NextResponse.json({ success: true });
   response.cookies.set(ADMIN_SESSION_COOKIE, "", {
     httpOnly: true,

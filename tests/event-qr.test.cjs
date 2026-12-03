@@ -34,7 +34,7 @@ function render(props) {
 test("published events encode distinct permanent production URLs", () => {
   const a = render({ eventId: "one", title: "One", published: true });
   const b = render({ eventId: "two", title: "Two", published: true });
-  assert.equal(a.nodes.find((node) => node.type === "qr").props.value, "https://www.rampstudio.in/e/one");
+  assert.equal(a.nodes.find((node) => node.type === "qr").props.value, "https://www.rampstudio.in/e/one?source=qr");
   assert.notEqual(a.nodes.find((node) => node.type === "qr").props.value, b.nodes.find((node) => node.type === "qr").props.value);
 });
 test("drafts and unsaved events do not expose a QR", () => {
@@ -52,7 +52,12 @@ test("copy and download use the displayed event code", async () => {
 });
 test("permanent route redirects to the current slug and hides unpublished events", async () => {
   let slug = "first-slug";
-  const route = load("src/app/e/[id]/route.ts", { "next/server": { NextResponse }, "@/lib/events/event-server-service": { async getPublicEventSlugById() { return slug; } } }, { URL, Response });
+  let reads = 0;
+  const route = load("src/app/e/[id]/route.ts", {
+    "next/server": { NextResponse },
+    "@/lib/events/event-server-service": { async getPublicEventSlugById() { reads++; return slug; } },
+    "@/lib/events/gallery-policy": load("src/lib/events/gallery-policy.ts", {}),
+  }, { URL, Response });
   const request = new Request("https://www.rampstudio.in/e/one");
   const params = Promise.resolve({ id: "one" });
   let response = await route.GET(request, { params });
@@ -61,7 +66,42 @@ test("permanent route redirects to the current slug and hides unpublished events
   slug = "new-slug";
   response = await route.GET(request, { params });
   assert.equal(response.headers.get("location"), "https://www.rampstudio.in/events/new-slug");
+  response = await route.GET(new Request("https://www.rampstudio.in/e/one?source=qr"), { params });
+  assert.equal(response.headers.get("location"), "https://www.rampstudio.in/events/new-slug?source=qr#gallery");
   slug = null;
   response = await route.GET(request, { params });
   assert.equal(response.status, 404);
+  assert.equal((await route.GET(request, { params: Promise.resolve({ id: "one/other" }) })).status, 404);
+  assert.equal(reads, 4);
+});
+
+test("a QR visit records aggregate page_view and qr_scan once in a tab session", () => {
+  const session = new Map();
+  const sent = [];
+  const jsx = (type, props) => ({ type, props });
+  const modules = {
+    "react/jsx-runtime": { jsx, jsxs: jsx },
+    react: {
+      createContext: () => ({ Provider: "provider" }),
+      useEffect: (effect) => effect(),
+      useRef: (current) => ({ current }),
+      useCallback: (callback) => callback,
+      useMemo: (create) => create(),
+    },
+  };
+  const provider = load("src/components/events/public/EventAnalyticsProvider.tsx", modules, {
+    Blob,
+    URLSearchParams,
+    navigator: { sendBeacon: () => false },
+    fetch(path, options) {
+      assert.equal(path, "/api/events/analytics");
+      sent.push(JSON.parse(options.body));
+      return Promise.resolve();
+    },
+    sessionStorage: { getItem: (key) => session.get(key), setItem: (key, value) => session.set(key, value) },
+    window: { location: { search: "?source=qr" } },
+  }).default;
+  provider({ eventId: "event-one" });
+  provider({ eventId: "event-one" });
+  assert.deepEqual(sent, [{ eventId: "event-one", type: "page_view" }, { eventId: "event-one", type: "qr_scan" }]);
 });

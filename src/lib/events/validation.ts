@@ -1,5 +1,6 @@
 import type { EventInput, EventValidationErrors } from "@/types/event";
 import { normalizeYouTubeUrl } from "./youtube";
+import { getInstagramProfileUrl } from "./instagram";
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -57,6 +58,9 @@ export function validateEvent(input: EventInput): EventValidationErrors {
   if (input.coverVideo && !isValidMediaLocation(input.coverVideo)) errors.coverVideo = "Enter a valid URL or a /public path.";
   if (input.venueDetails.mapLink && !isValidMediaLocation(input.venueDetails.mapLink)) errors["venueDetails.mapLink"] = "Enter a valid URL.";
   if (input.media.galleryCoverImage && !isValidMediaLocation(input.media.galleryCoverImage)) errors["media.galleryCoverImage"] = "Enter a valid URL or a /public path.";
+  if ((input.media.instagramPromotionEnabled || input.media.instagramProfileUrl) && !getInstagramProfileUrl(input.media.instagramProfileUrl)) {
+    errors["media.instagramProfileUrl"] = "Enter a valid HTTPS Instagram profile URL.";
+  }
   if (input.media.livestreamUrl && !normalizeYouTubeUrl(input.media.livestreamUrl)) errors["media.livestreamUrl"] = "Enter a supported YouTube URL.";
   if (input.media.livestreamStartDateTime && Number.isNaN(new Date(input.media.livestreamStartDateTime).getTime())) {
     errors["media.livestreamStartDateTime"] = "Enter a valid scheduled start.";

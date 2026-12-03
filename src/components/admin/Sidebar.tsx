@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 
 import { useLogout } from "@/hooks/useAuth";
 
@@ -31,6 +32,20 @@ export default function Sidebar({
 }) {
   const pathname = usePathname();
   const logout = useLogout();
+  const [logoutPending, setLogoutPending] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
+
+  async function handleLogout() {
+    setLogoutPending(true);
+    setLogoutError(false);
+    try {
+      await logout();
+    } catch {
+      setLogoutError(true);
+    } finally {
+      setLogoutPending(false);
+    }
+  }
 
   return (
     <>
@@ -91,12 +106,18 @@ export default function Sidebar({
 
         <button
           type="button"
-          onClick={logout}
+          onClick={handleLogout}
+          disabled={logoutPending}
           className="mt-auto flex items-center gap-3 border border-white/10 px-4 py-3 text-sm text-white/60 transition hover:border-red-400/30 hover:bg-red-400/10 hover:text-red-100"
         >
           <LogOut className="h-4 w-4" />
-          Logout
+          {logoutPending ? "Logging out…" : "Logout"}
         </button>
+        {logoutError && (
+          <p role="alert" className="mt-2 text-sm text-red-200">
+            Unable to complete logout. Please try again.
+          </p>
+        )}
       </aside>
     </>
   );

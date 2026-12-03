@@ -29,7 +29,7 @@ export default function EventQrCode({ eventId, title, published }: { eventId?: s
 
   return (
     <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
-      <div className="w-fit bg-white p-3"><QRCodeCanvas ref={canvasRef} value={url} size={512} marginSize={4} className="h-48 w-48 max-w-full" aria-label={`QR code for ${title}`} /></div>
+      <div className="w-fit bg-white p-3"><QRCodeCanvas ref={canvasRef} value={`${url}?source=qr`} size={512} marginSize={4} className="h-48 w-48 max-w-full" aria-label={`QR code for ${title}`} /></div>
       <div className="min-w-0 space-y-4">
         <p className="font-serif text-xl text-white">{title}</p>
         <p className="break-all text-sm text-white/65">{url}</p>

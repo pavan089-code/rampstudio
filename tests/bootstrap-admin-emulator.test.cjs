@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
-const { generateKeyPairSync, randomUUID } = require("node:crypto");
+const { createHash, generateKeyPairSync, randomUUID } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 const { test } = require("node:test");
@@ -188,9 +188,10 @@ test("bootstrap policy against local Firebase Auth and Firestore", { skip: !enab
 
   await t.test("an existing super admin retains access with bootstrap disabled", async (c) => {
     const existing = await account(c, bootstrapEmail);
-    await existing.doc.set({ role: "super_admin" });
+    await existing.doc.set({ role: "super_admin", provisionedBy: "fixture", createdAt: 123 });
     assert.deepEqual(await exchange(existing, { url: disabledServer }), { status: 200, code: undefined, hasCookie: true });
-    assert.equal((await existing.doc.get()).data().role, "super_admin");
+    const { role, provisionedBy, createdAt } = (await existing.doc.get()).data();
+    assert.deepEqual({ role, provisionedBy, createdAt }, { role: "super_admin", provisionedBy: "fixture", createdAt: 123 });
   });
 
   await t.test("matching new verified account bootstraps once under concurrent requests", async (c) => {
@@ -207,5 +208,102 @@ test("bootstrap policy against local Firebase Auth and Firestore", { skip: !enab
     assert.equal((await db.collection("users").limit(1).get()).empty, true);
     assert.equal((await marker.get()).exists, true);
     await denied(await account(c, bootstrapEmail, true));
+  });
+
+  await t.test("concurrent eligible requests for distinct UIDs produce only one administrator", async (c) => {
+    assert.equal((await db.collection("users").limit(1).get()).empty, true);
+    assert.equal((await marker.get()).exists, true);
+    await marker.delete(); // Reset the suite's own marker for a second first-grant race.
+
+    const first = await account(c, bootstrapEmail, true);
+    const otherEmail = "other-bootstrap@example.invalid";
+    const second = await account(c, otherEmail, true);
+    // Each server has a different configured address and both share the demo Firestore.
+    // Separate configurations are necessary because Firebase authenticates one UID per email here.
+    const secondServer = await startServer(c, 13214, { ...env, BOOTSTRAP_ADMIN_EMAIL: otherEmail });
+    const responses = await Promise.all([
+      exchange(first),
+      exchange(second, { url: secondServer }),
+    ]);
+    assert.deepEqual(responses.sort((a, b) => a.status - b.status), [
+      { status: 200, code: undefined, hasCookie: true },
+      { status: 403, code: "ADMIN_RBAC_DENIED", hasCookie: false },
+    ]);
+
+    const admins = await db.collection("users").where("role", "==", "super_admin").get();
+    assert.equal(admins.size, 1);
+    assert.equal((await marker.get()).data().uid === admins.docs[0].id, true);
+  });
+
+  await t.test("server logout invalidates only the presented admin session", async (c) => {
+    const first = await account(c, "logout-first@example.invalid", true);
+    const other = await account(c, "logout-other@example.invalid", true);
+    const viewer = await account(c, "logout-viewer@example.invalid", true);
+    await first.doc.set({ role: "admin" });
+    await other.doc.set({ role: "admin" });
+    await denied(viewer);
+
+    const sessionPath = "/api/admin/session";
+    const confirmationPath = "/api/admin/bookings/logout-regression-missing/confirmation";
+    function request(path, { method = "GET", cookie, body } = {}) {
+      const headers = body ? { "Content-Type": "application/json" } : {};
+      if (cookie) headers.Cookie = cookie;
+      return fetch(`${server}${path}`, {
+        method, headers, body: body && JSON.stringify(body), redirect: "manual",
+        signal: AbortSignal.timeout(12000),
+      });
+    }
+    function checkAccess(cookie) {
+      return request(confirmationPath, { method: "POST", cookie, body: {} });
+    }
+    async function sessionFor(user) {
+      const response = await request(sessionPath, { method: "POST", body: { idToken: user.idToken } });
+      assert.equal(response.status, 200);
+      const cookie = response.headers.get("set-cookie")?.split(";")[0];
+      assert.ok(Boolean(cookie), "Admin session cookie was issued");
+      const value = cookie.slice("ramp_admin_session=".length);
+      const hash = createHash("sha256").update(value).digest("hex");
+      const record = db.collection("_adminSessions").doc(hash);
+      c.after(() => record.delete());
+      return { cookie, record, firebaseCookie: value.split(".").slice(2).join(".") };
+    }
+
+    const target = await sessionFor(first);
+    const sameUser = await sessionFor(first);
+    const differentUser = await sessionFor(other);
+    assert.equal(target.cookie !== sameUser.cookie, true);
+    assert.equal((await checkAccess(target.cookie)).status, 404);
+    assert.equal((await request("/admin/dashboard", { cookie: target.cookie })).status, 200);
+
+    const anonymous = await request(sessionPath, { method: "DELETE", body: { uid: first.uid } });
+    assert.equal(anonymous.status, 200);
+    const invalidCookie = `ramp_admin_session=v1.${randomUUID()}.invalid`;
+    assert.equal((await request(sessionPath, { method: "DELETE", cookie: invalidCookie })).status, 200);
+    assert.equal((await checkAccess(target.cookie)).status, 404);
+
+    const clear = await request(`${sessionPath}/clear`, { cookie: target.cookie });
+    assert.equal(clear.status, 307);
+    assert.equal(clear.headers.has("set-cookie"), false);
+    assert.equal((await target.record.get()).exists, true);
+
+    const logout = await request(sessionPath, { method: "DELETE", cookie: target.cookie });
+    assert.equal(logout.status, 200);
+    assert.equal(logout.headers.get("set-cookie")?.includes("Max-Age=0"), true);
+    assert.equal((await target.record.get()).exists, false);
+    assert.equal((await checkAccess(target.cookie)).status, 401);
+    assert.equal((await request("/admin/dashboard", { cookie: target.cookie })).status, 307);
+    assert.equal((await request(sessionPath, { method: "DELETE", cookie: target.cookie })).status, 200);
+    assert.equal((await checkAccess(sameUser.cookie)).status, 404);
+    assert.equal((await checkAccess(differentUser.cookie)).status, 404);
+
+    // Simulate passage of time at the Firestore expiry boundary on the real endpoint.
+    await sameUser.record.update({ expiresAt: new Date(0) });
+    assert.equal((await checkAccess(sameUser.cookie)).status, 401);
+    assert.equal((await checkAccess(`ramp_admin_session=${differentUser.firebaseCookie}`)).status, 401);
+
+    await delay(1500);
+    await auth.revokeRefreshTokens(other.uid);
+    assert.equal((await differentUser.record.get()).exists, true);
+    assert.equal((await checkAccess(differentUser.cookie)).status, 401);
   });
 });

@@ -4,7 +4,10 @@ import { cache } from "react";
 
 import { normalizeEventDocument } from "@/lib/events/converter";
 import { getAdminDb } from "@/lib/firebase-admin";
-import type { Event, EventAnnouncement, EventAnnouncementPriority, PublicEventGalleryMedia } from "@/types/event";
+import { getGalleryMediaUrl } from "./gallery-url";
+import { isAvailableGalleryPhoto, isGalleryStoragePath } from "./gallery-policy";
+import { galleryOrderKey, orderedCandidates } from "./gallery-order";
+import type { Event, EventAnnouncementPriority, PublicEventAnnouncement } from "@/types/event";
 
 const validAnnouncementPriorities: EventAnnouncementPriority[] = ["normal", "important", "urgent"];
 
@@ -27,7 +30,7 @@ export const getPublicEventBySlug = cache(async (slug: string): Promise<Event | 
 
   const match = snapshot.docs.find((item) => {
     const data = item.data();
-    return data.published === true && data.status === "published";
+    return data.published === true && data.status === "published" && data.deletingGallery !== true;
   });
   if (!match) return null;
 
@@ -45,20 +48,29 @@ export const getPublicEventBySlug = cache(async (slug: string): Promise<Event | 
 export const getPublicEventSlugById = cache(async (eventId: string): Promise<string | null> => {
   const snapshot = await getAdminDb().collection("events").doc(eventId).get();
   const data = snapshot.data();
-  return data?.published === true && data.status === "published" && typeof data.slug === "string" && data.slug
+  return data?.published === true && data.status === "published" && data.deletingGallery !== true
+    && typeof data.slug === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(data.slug)
     ? data.slug
     : null;
 });
 
-export const getPublishedAnnouncementsForEvent = cache(async (eventId: string): Promise<EventAnnouncement[]> => {
+export const getPublishedAnnouncementsForEvent = cache(async (
+  event: Pick<Event, "id" | "published" | "status" | "sections">,
+): Promise<PublicEventAnnouncement[]> => {
+  if (event.published !== true || event.status !== "published" || event.sections.announcements !== true) return [];
+
   const snapshot = await getAdminDb()
     .collection("events")
-    .doc(eventId)
+    .doc(event.id)
     .collection("announcements")
     .where("published", "==", true)
     .get();
 
   return snapshot.docs
+    .filter((item) => {
+      const { status, published } = item.data();
+      return status === "published" && published === true;
+    })
     .map((item) => {
       const data = item.data();
       const priority = validAnnouncementPriorities.includes(data.priority as EventAnnouncementPriority)
@@ -67,15 +79,10 @@ export const getPublishedAnnouncementsForEvent = cache(async (eventId: string): 
 
       return {
         id: item.id,
-        eventId,
         title: stringValue(data.title),
         message: stringValue(data.message),
         priority,
-        status: "published" as const,
-        published: true,
-        publishedAt: (data.publishedAt as EventAnnouncement["publishedAt"]) ?? null,
-        createdAt: null,
-        updatedAt: null,
+        publishedAt: data.publishedAt,
       };
     })
     .filter((announcement) => announcement.title || announcement.message)
@@ -84,41 +91,19 @@ export const getPublishedAnnouncementsForEvent = cache(async (eventId: string): 
       const secondTime = toMillis(second.publishedAt);
       if (firstTime !== secondTime) return secondTime - firstTime;
       return first.title.localeCompare(second.title);
-    });
+    })
+    .map(({ publishedAt: _publishedAt, ...announcement }) => announcement);
 });
 
-export const getVisibleGalleryForEvent = cache(async (eventId: string): Promise<PublicEventGalleryMedia[]> => {
-  const snapshot = await getAdminDb()
-    .collection("events")
-    .doc(eventId)
-    .collection("gallery")
-    .where("visible", "==", true)
-    .get();
-
-  return snapshot.docs
-    .map((item) => {
-      const data = item.data();
-      return {
-        id: item.id,
-        downloadUrl: stringValue(data.downloadUrl),
-        fileName: stringValue(data.fileName),
-        width: typeof data.width === "number" && Number.isFinite(data.width) ? data.width : 0,
-        height: typeof data.height === "number" && Number.isFinite(data.height) ? data.height : 0,
-        caption: stringValue(data.caption),
-        altText: stringValue(data.altText),
-        order: typeof data.order === "number" && Number.isFinite(data.order) ? data.order : 0,
-        visible: true,
-        downloadEnabled: typeof data.downloadEnabled === "boolean" ? data.downloadEnabled : false,
-        uploadedAt: data.uploadedAt,
-      };
-    })
-    .filter((item) => item.downloadUrl)
-    .sort((first, second) => {
-      if (first.order !== second.order) return first.order - second.order;
-      const firstTime = toMillis(first.uploadedAt);
-      const secondTime = toMillis(second.uploadedAt);
-      if (firstTime !== secondTime) return firstTime - secondTime;
-      return first.fileName.localeCompare(second.fileName);
-    })
-    .map(({ uploadedAt: _uploadedAt, ...item }) => item);
-});
+export async function getVisibleGalleryForEvent(eventId: string, after = "") {
+  const collection = getAdminDb().collection("events").doc(eventId).collection("gallery");
+  return orderedCandidates(collection, after, item => {
+    const data = item.data();
+    if (data.visible !== true || !isAvailableGalleryPhoto(data) || !isGalleryStoragePath(data.storagePath, eventId, item.id)) return null;
+    return { key: galleryOrderKey(toMillis(data.uploadedAt), item.id), photo: {
+      id: item.id, downloadUrl: getGalleryMediaUrl(eventId, item.id),
+      width: Number.isFinite(data.width) ? data.width : 0, height: Number.isFinite(data.height) ? data.height : 0,
+      caption: stringValue(data.caption), altText: stringValue(data.altText), downloadEnabled: data.downloadEnabled === true,
+    } };
+  });
+}

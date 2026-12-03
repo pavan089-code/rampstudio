@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { ADMIN_SESSION_COOKIE } from "@/lib/admin-session";
+import { getFirebaseSessionCookie, isRegisteredAdminSession } from "@/lib/admin-session-store";
 import { getAdminAuth } from "@/lib/firebase-admin";
 import { assertAdminRole } from "@/lib/rbac-admin";
 import type { UserRole } from "@/lib/rbac-types";
@@ -22,7 +23,10 @@ export async function verifyAdminSession(
   if (!cookieValue) return null;
 
   try {
-    return await getAdminAuth().verifySessionCookie(cookieValue, true);
+    const firebaseCookie = getFirebaseSessionCookie(cookieValue);
+    if (!firebaseCookie) return null;
+    const decoded = await getAdminAuth().verifySessionCookie(firebaseCookie, true);
+    return (await isRegisteredAdminSession(cookieValue)) ? decoded : null;
   } catch {
     return null;
   }

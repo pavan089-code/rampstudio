@@ -6,17 +6,16 @@ import {
   getDocs,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
-  updateDoc,
   where,
-  writeBatch,
   type Unsubscribe,
   type WithFieldValue,
 } from "firebase/firestore";
 
 import { db } from "@/lib/firebase";
 import { eventConverter, normalizeEventDocument } from "@/lib/events/converter";
-import { EventGalleryService } from "@/lib/events/gallery-service";
+import { eventAdminRequest } from "@/lib/events/gallery-service";
 import { generateEventSlug, hasEventValidationErrors, validateEvent } from "@/lib/events/validation";
 import type { Event, EventDocument, EventInput } from "@/types/event";
 
@@ -107,6 +106,9 @@ function prepareInput(input: EventInput): EventInput {
       galleryEnabled: normalized.media.galleryEnabled,
       galleryStatus: normalized.media.galleryStatus,
       galleryCoverImage: trim(normalized.media.galleryCoverImage),
+      galleryDownloadsEnabled: normalized.media.galleryDownloadsEnabled,
+      instagramPromotionEnabled: normalized.media.instagramPromotionEnabled,
+      instagramProfileUrl: trim(normalized.media.instagramProfileUrl),
       livestreamEnabled: normalized.media.livestreamEnabled,
       livestreamProvider: normalized.media.livestreamProvider,
       livestreamUrl: trim(normalized.media.livestreamUrl),
@@ -179,16 +181,16 @@ export const EventService = {
       ...prepared,
       updatedAt: serverTimestamp(),
     };
-    await updateDoc(doc(eventsCollection, id), payload);
+    const eventRef = doc(eventsCollection, id).withConverter(null);
+    await runTransaction(db, async (transaction) => {
+      const current = await transaction.get(eventRef);
+      if (!current.exists()) throw new Error("Event not found.");
+      if (current.data().deletingGallery === true) throw new Error("This event is being deleted.");
+      transaction.update(eventRef, payload);
+    });
   },
 
   async delete(id: string): Promise<void> {
-    await EventGalleryService.deleteAll(id);
-    const announcements = await getDocs(collection(db, EVENTS_COLLECTION, id, EVENT_ANNOUNCEMENTS_COLLECTION));
-    const batch = writeBatch(db);
-    announcements.docs.forEach((announcement) => batch.delete(announcement.ref));
-    batch.delete(doc(db, EVENTS_COLLECTION, id));
-    batch.delete(doc(db, EVENT_ANALYTICS_COLLECTION, id));
-    await batch.commit();
+    await eventAdminRequest(encodeURIComponent(id), "DELETE");
   },
 };

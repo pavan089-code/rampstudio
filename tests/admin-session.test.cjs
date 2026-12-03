@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
-const { NextResponse } = require("next/server");
+const { NextRequest, NextResponse } = require("next/server");
 
 const routePath = path.join(__dirname, "../src/app/api/admin/session/route.ts");
 const compiledRoute = ts.transpileModule(fs.readFileSync(routePath, "utf8"), {
@@ -31,6 +31,17 @@ function loadRoute(options = {}) {
     "next/server": { NextResponse },
     "@/lib/admin-session": { ADMIN_SESSION_COOKIE: "ramp_admin_session", ADMIN_SESSION_MAX_AGE: 604800 },
     "@/lib/firebase-admin": { getAdminAuth() { calls.push(["getAdminAuth"]); if (options.initError) throw new Error("SECRET init error"); return auth; } },
+    "@/lib/admin-session-store": {
+      async registerAdminSession(cookie) {
+        calls.push(["registerAdminSession", cookie]);
+        if (options.registrationError) throw new Error("SECRET registration error");
+        return cookie;
+      },
+      async invalidateAdminSession(cookie) {
+        calls.push(["invalidateAdminSession", cookie]);
+        if (options.invalidationError) throw new Error("SECRET invalidation error");
+      },
+    },
     "@/lib/rbac-admin": {
       async ensureUserRoleDocument(value) { calls.push(["role", value.uid]); return options.role || "admin"; },
       isAdminRole(role) { return role === "admin"; },
@@ -71,7 +82,7 @@ test("valid admin token verifies revocation and creates a secure session", async
   const response = await route.POST(request(JSON.stringify({ idToken: "valid-token" })));
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true, success: true });
-  assert.deepEqual(route.calls, [["getAdminAuth"], ["verifyIdToken", "valid-token", true], ["role", "user-1"], ["createSessionCookie", "valid-token", 604800000]]);
+  assert.deepEqual(route.calls, [["getAdminAuth"], ["verifyIdToken", "valid-token", true], ["role", "user-1"], ["createSessionCookie", "valid-token", 604800000], ["registerAdminSession", "test-session-cookie"]]);
   const cookie = response.headers.get("set-cookie");
   assert.match(cookie, /ramp_admin_session=test-session-cookie/);
   assert.match(cookie, /HttpOnly/i);
@@ -84,6 +95,7 @@ for (const [name, options, status, code] of [
   ["invalid or revoked token", { verifyError: true }, 401, "TOKEN_VERIFICATION_FAILED"],
   ["non-admin role", { role: "viewer" }, 403, "ADMIN_RBAC_DENIED"],
   ["session creation failure", { cookieError: true }, 500, "SESSION_CREATION_FAILED"],
+  ["session registration failure", { registrationError: true }, 500, "SESSION_CREATION_FAILED"],
   ["internal failure", { initError: true }, 500, "ADMIN_SESSION_INTERNAL_ERROR"],
 ]) {
   test(`${name} does not disclose internal details`, async () => {
@@ -100,8 +112,21 @@ for (const [name, options, status, code] of [
 
 test("DELETE clears the session cookie", async () => {
   const route = loadRoute();
-  const response = await route.DELETE();
+  const response = await route.DELETE(new NextRequest("http://localhost/api/admin/session", { method: "DELETE" }));
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { success: true });
   assert.match(response.headers.get("set-cookie"), /ramp_admin_session=;.*Max-Age=0/i);
+  assert.equal(route.calls.length, 0);
+});
+
+test("logout returns a generic 503 and keeps the cookie if invalidation cannot be confirmed", async () => {
+  const route = loadRoute({ invalidationError: true });
+  const response = await route.DELETE(new NextRequest("http://localhost/api/admin/session", {
+    method: "DELETE",
+    headers: { Cookie: "ramp_admin_session=synthetic-cookie" },
+  }));
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { success: false, message: "Unable to confirm logout. Please try again." });
+  assert.equal(response.headers.get("set-cookie"), null);
+  assert.deepEqual(route.calls, [["invalidateAdminSession", "synthetic-cookie"]]);
 });

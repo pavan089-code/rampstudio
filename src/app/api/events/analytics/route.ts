@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import {
-  assertPublishedEventForAnalytics,
   isEventAnalyticsType,
   recordEventAnalytics,
 } from "@/lib/events/analytics";
@@ -12,7 +11,36 @@ export const runtime = "nodejs";
 const MAX_BODY_BYTES = 1024;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 
+async function readPayload(request: Request) {
+  const reader = request.body?.getReader();
+  if (!reader) return { payload: null };
+  const buffer = new Uint8Array(MAX_BODY_BYTES);
+  let length = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (length + value.length > buffer.length) {
+        await reader.cancel();
+        return { oversized: true };
+      }
+      buffer.set(value, length);
+      length += value.length;
+    }
+    const payload: unknown = JSON.parse(new TextDecoder().decode(buffer.subarray(0, length)));
+    return { payload };
+  } catch {
+    return { payload: null };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function POST(request: NextRequest) {
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite === "cross-site" || fetchSite === "same-site") {
+    return NextResponse.json({ accepted: false, error: "Forbidden." }, { status: 403 });
+  }
   const contentLength = Number(request.headers.get("content-length") || "0");
   if (contentLength > MAX_BODY_BYTES) {
     return NextResponse.json({ accepted: false, error: "Request too large." }, { status: 413 });
@@ -29,26 +57,26 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ accepted: false, error: "Too many requests." }, { status: 429 });
   }
 
+  const { oversized, payload } = await readPayload(request);
+  if (oversized) return NextResponse.json({ accepted: false, error: "Request too large." }, { status: 413 });
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return NextResponse.json({ accepted: false, error: "Invalid analytics event." }, { status: 400 });
+  }
   try {
-    const payload = (await request.json()) as { eventId?: unknown; type?: unknown };
-    const eventId = typeof payload.eventId === "string" ? payload.eventId.trim() : "";
-    const type = payload.type;
+    const { eventId: submittedId, type } = payload as Record<string, unknown>;
+    const eventId = typeof submittedId === "string" ? submittedId.trim() : "";
 
-    if (!eventId || !isEventAnalyticsType(type)) {
+    if (!eventId || !isEventAnalyticsType(type) || type === "photo_download") {
       return NextResponse.json({ accepted: false, error: "Invalid analytics event." }, { status: 400 });
     }
 
-    const eventSnapshot = await assertPublishedEventForAnalytics(eventId);
-    if (!eventSnapshot) {
+    if (!await recordEventAnalytics(eventId, type)) {
       return NextResponse.json({ accepted: false, error: "Event not available." }, { status: 404 });
     }
 
-    await recordEventAnalytics(eventId, type);
     return NextResponse.json({ accepted: true });
-  } catch (error) {
-    console.error("[api/events/analytics] Unable to record analytics event", {
-      message: error instanceof Error ? error.message : "Unknown error",
-    });
+  } catch {
+    console.error("[api/events/analytics] Unable to record analytics event");
     return NextResponse.json({ accepted: false, error: "Unable to record analytics." }, { status: 500 });
   }
 }

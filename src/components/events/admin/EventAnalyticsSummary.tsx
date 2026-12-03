@@ -10,6 +10,7 @@ import { EVENT_ANALYTICS_COLLECTION } from "@/lib/events";
 
 type AnalyticsCounts = {
   page_view?: number;
+  qr_scan?: number;
   gallery_open?: number;
   livestream_open?: number;
   map_click?: number;
@@ -85,6 +86,7 @@ export default function EventAnalyticsSummary({ eventId }: { eventId: string }) 
 
     return [
       { label: "Page views", value: pageViews, detail: "Public microsite visits" },
+      { label: "QR visits", value: countValue(analytics.counts, "qr_scan"), detail: "Visits from the event QR link" },
       { label: "Gallery opens", value: galleryOpens, detail: `${formatRatio(galleryOpens, pageViews)} of page views` },
       { label: "Livestream opens", value: livestreamOpens, detail: `${formatRatio(livestreamOpens, pageViews)} of page views` },
       { label: "Map clicks", value: mapClicks, detail: `${formatRatio(mapClicks, pageViews)} of page views` },

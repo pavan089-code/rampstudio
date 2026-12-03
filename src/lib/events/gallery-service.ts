@@ -1,34 +1,25 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDocs,
   onSnapshot,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  writeBatch,
   type DocumentData,
   type FirestoreDataConverter,
   type QueryDocumentSnapshot,
   type SnapshotOptions,
   type Unsubscribe,
 } from "firebase/firestore";
-import { deleteObject, ref } from "firebase/storage";
-
+import { ref, uploadBytesResumable } from "firebase/storage";
 import { db, storage } from "@/lib/firebase";
 import type {
   EventGalleryMedia,
   EventGalleryMediaDocument,
-  EventGalleryMediaInput,
   EventGalleryMediaUpdate,
 } from "@/types/event";
+import { EVENT_GALLERY_ALLOWED_CONTENT_TYPES, EVENT_GALLERY_MAX_BATCH_SIZE, EVENT_GALLERY_MAX_FILE_SIZE } from "./gallery-policy";
 
 export const EVENT_GALLERY_COLLECTION = "gallery";
-export const EVENT_GALLERY_STORAGE_ROOT = "events";
-export const EVENT_GALLERY_MAX_FILE_SIZE = 8 * 1024 * 1024;
-export const EVENT_GALLERY_MAX_BATCH_SIZE = 25;
-export const EVENT_GALLERY_ALLOWED_CONTENT_TYPES = ["image/jpeg", "image/png", "image/webp", "image/avif"];
+export { EVENT_GALLERY_ALLOWED_CONTENT_TYPES, EVENT_GALLERY_MAX_BATCH_SIZE, EVENT_GALLERY_MAX_FILE_SIZE };
 
 function stringValue(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -44,21 +35,6 @@ function booleanValue(value: unknown, fallback: boolean): boolean {
 
 function toMillis(value: EventGalleryMediaDocument["uploadedAt"]): number {
   return value?.toMillis() ?? 0;
-}
-
-export function sanitizeGalleryFileName(fileName: string): string {
-  const sanitized = fileName
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 90);
-
-  return sanitized || "event-gallery-image";
-}
-
-export function getGalleryStoragePath(eventId: string, mediaId: string, fileName: string): string {
-  return `${EVENT_GALLERY_STORAGE_ROOT}/${eventId}/${EVENT_GALLERY_COLLECTION}/${mediaId}/${sanitizeGalleryFileName(fileName)}`;
 }
 
 export function validateGalleryFiles(files: File[]): string[] {
@@ -85,6 +61,7 @@ function normalizeGalleryDocument(data: Record<string, unknown>, eventId: string
   return {
     eventId: stringValue(data.eventId) || eventId,
     storagePath: stringValue(data.storagePath).trim(),
+    assetState: data.assetState === "pending" || data.assetState === "deleting" ? data.assetState : "ready",
     downloadUrl: stringValue(data.downloadUrl).trim(),
     fileName: stringValue(data.fileName).trim(),
     contentType: stringValue(data.contentType).trim(),
@@ -128,49 +105,65 @@ function sortGalleryMedia(first: EventGalleryMedia, second: EventGalleryMedia): 
   return first.fileName.localeCompare(second.fileName);
 }
 
-function prepareInput(eventId: string, input: EventGalleryMediaInput): Omit<EventGalleryMediaDocument, "uploadedAt" | "updatedAt"> {
-  return {
-    eventId,
-    storagePath: input.storagePath.trim(),
-    downloadUrl: input.downloadUrl.trim(),
-    fileName: input.fileName.trim(),
-    contentType: input.contentType.trim(),
-    size: input.size,
-    width: input.width,
-    height: input.height,
-    caption: input.caption.trim(),
-    altText: input.altText.trim(),
-    order: input.order,
-    visible: input.visible,
-    downloadEnabled: input.downloadEnabled,
-  };
-}
-
-function prepareUpdate(input: EventGalleryMediaUpdate): EventGalleryMediaUpdate {
-  const update: EventGalleryMediaUpdate = {};
-  if (typeof input.caption === "string") update.caption = input.caption.trim();
-  if (typeof input.altText === "string") update.altText = input.altText.trim();
-  if (typeof input.order === "number" && Number.isFinite(input.order)) update.order = input.order;
-  if (typeof input.visible === "boolean") update.visible = input.visible;
-  if (typeof input.downloadEnabled === "boolean") update.downloadEnabled = input.downloadEnabled;
-  return update;
-}
-
-function isStorageObjectNotFound(error: unknown): boolean {
-  return Boolean(error && typeof error === "object" && "code" in error && error.code === "storage/object-not-found");
-}
-
-async function deleteStorageObject(storagePath: string): Promise<void> {
-  try {
-    await deleteObject(ref(storage, storagePath));
-  } catch (error) {
-    if (!isStorageObjectNotFound(error)) throw error;
+export async function eventAdminRequest<T = void>(path: string, method: string, body?: object): Promise<T> {
+  const response = await fetch(`/api/admin/events/${path}`, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(60_000),
+  }).catch(() => { throw new Error("Could not reach the gallery. Check your connection and retry."); });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error || "The gallery request failed. Please retry.");
   }
+  return response.status === 204 ? undefined as T : response.json();
+}
+
+function uploadGalleryBytes(file: File, storagePath: string, eventId: string, mediaId: string, uploadLeaseId: string, onProgress: (percent: number) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const upload = uploadBytesResumable(ref(storage, storagePath), file, {
+      contentType: file.type,
+      customMetadata: { eventId, mediaId, uploadLeaseId },
+    });
+    const timeout = setTimeout(() => upload.cancel(), 240_000);
+    upload.on("state_changed", (snapshot) => {
+      onProgress(Math.round(snapshot.bytesTransferred / snapshot.totalBytes * 100));
+    }, (error) => {
+      clearTimeout(timeout);
+      const message = error.code === "storage/unauthorized"
+        ? "Firebase Storage denied the upload. Sign in again or ask an administrator to check the gallery rules."
+        : "The gallery upload was interrupted. Retry when your connection is stable.";
+      reject(new Error(message));
+    }, () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
 }
 
 export const EventGalleryService = {
-  createMediaId(eventId: string): string {
-    return doc(galleryCollection(eventId)).id;
+  async upload(eventId: string, file: File, options: { order: number; downloadEnabled: boolean }, onProgress: (percent: number) => void, onSaving: () => void) {
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    const mediaId = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const path = `${encodeURIComponent(eventId)}/gallery/${mediaId}`;
+    const reservation = await eventAdminRequest<{ state: "complete" } | { state: "upload"; storagePath: string; leaseId: string }>(
+      path, "PUT", { ...options, fileName: file.name, size: file.size, contentType: file.type },
+    );
+    if (reservation.state === "complete") return "Already uploaded";
+    const complete = async () => (
+      await eventAdminRequest<{ complete: boolean }>(path, "POST", { leaseId: reservation.leaseId })
+    ).complete;
+    if (await complete()) return "Already uploaded";
+    try {
+      await uploadGalleryBytes(file, reservation.storagePath, eventId, mediaId, reservation.leaseId, onProgress);
+    } catch (error) {
+      // Storage may have committed the file even when the browser missed the response.
+      if (await complete()) return "Uploaded";
+      throw error;
+    }
+    onSaving();
+    if (!await complete()) throw new Error("The photo has not reached Storage yet. Retry to finish saving it.");
+    return "Uploaded";
   },
 
   subscribe(eventId: string, callback: (media: EventGalleryMedia[]) => void, onError?: (error: Error) => void): Unsubscribe {
@@ -188,39 +181,20 @@ export const EventGalleryService = {
     return snapshot.docs.map((item) => toGalleryMedia(item.id, item.data())).sort(sortGalleryMedia);
   },
 
-  async create(eventId: string, mediaId: string, input: EventGalleryMediaInput): Promise<void> {
-    const prepared = prepareInput(eventId, input);
-    if (!prepared.storagePath || !prepared.downloadUrl) throw new Error("Gallery media is missing its uploaded image reference.");
-    await setDoc(doc(galleryCollection(eventId), mediaId), {
-      ...prepared,
-      uploadedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  },
-
   async update(eventId: string, mediaId: string, input: EventGalleryMediaUpdate): Promise<void> {
-    const prepared = prepareUpdate(input);
-    await updateDoc(doc(galleryCollection(eventId), mediaId), {
-      ...prepared,
-      updatedAt: serverTimestamp(),
-    });
+    await eventAdminRequest(`${encodeURIComponent(eventId)}/gallery/${encodeURIComponent(mediaId)}`, "PATCH", input);
   },
 
   async delete(eventId: string, media: EventGalleryMedia): Promise<void> {
-    await deleteStorageObject(media.storagePath);
-    await deleteDoc(doc(galleryCollection(eventId), media.id));
+    await eventAdminRequest(`${encodeURIComponent(eventId)}/gallery/${encodeURIComponent(media.id)}`, "DELETE");
   },
 
   async deleteAll(eventId: string): Promise<void> {
     const media = await EventGalleryService.list(eventId);
-    const storageResults = await Promise.allSettled(media.map((item) => deleteStorageObject(item.storagePath)));
-    const failedDeletes = storageResults.filter((result) => result.status === "rejected");
-    if (failedDeletes.length > 0) {
-      throw new Error(`Unable to delete ${failedDeletes.length} Gallery image${failedDeletes.length === 1 ? "" : "s"} from Storage.`);
+    let failed = 0;
+    for (const item of media) {
+      try { await EventGalleryService.delete(eventId, item); } catch { failed++; }
     }
-
-    const batch = writeBatch(db);
-    media.forEach((item) => batch.delete(doc(galleryCollection(eventId), item.id)));
-    await batch.commit();
+    if (failed) throw new Error(`Unable to delete ${failed} gallery photo(s). Retry the remaining photos individually for details.`);
   },
 };

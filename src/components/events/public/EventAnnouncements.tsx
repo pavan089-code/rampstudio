@@ -1,4 +1,4 @@
-import type { Event, EventAnnouncement, ResolvedEventLifecycle } from "@/types/event";
+import type { Event, PublicEventAnnouncement, ResolvedEventLifecycle } from "@/types/event";
 
 import EventSection from "./EventSection";
 
@@ -20,13 +20,10 @@ export default function EventAnnouncements({
   lifecycle,
 }: {
   event: Event;
-  announcements: EventAnnouncement[];
+  announcements: PublicEventAnnouncement[];
   lifecycle: ResolvedEventLifecycle;
 }) {
-  if (!event.sections.announcements) return null;
-
-  const publishedAnnouncements = announcements.filter((announcement) => announcement.published && (announcement.title || announcement.message));
-  if (publishedAnnouncements.length === 0) return null;
+  if (!event.sections.announcements || announcements.length === 0) return null;
 
   return (
     <EventSection
@@ -35,7 +32,7 @@ export default function EventAnnouncements({
       title={lifecycle.phase === "after" ? "Shared event updates" : lifecycle.phase === "live" ? "Updates for today" : "Updates for the day"}
     >
       <div className="grid gap-4">
-        {publishedAnnouncements.map((announcement) => {
+        {announcements.map((announcement) => {
           const priority = announcement.priority in priorityStyles ? announcement.priority : "normal";
           const stylePriority = lifecycle.phase === "after" && priority === "urgent" ? "important" : priority;
           const label = lifecycle.phase === "after" && priority === "urgent" ? "Event update" : priorityLabels[priority];

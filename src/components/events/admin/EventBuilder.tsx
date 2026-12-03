@@ -8,11 +8,11 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import EventAnnouncementsManager from "@/components/events/admin/EventAnnouncementsManager";
 import EventAnalyticsSummary from "@/components/events/admin/EventAnalyticsSummary";
 import EventGalleryManager from "@/components/events/admin/EventGalleryManager";
+import SmugMugAlbum from "@/components/events/admin/SmugMugAlbum";
 import EventQrCode from "@/components/events/admin/EventQrCode";
 import { useAdminClientAuth } from "@/hooks/useAuth";
 import {
   createEmptyEvent,
-  EVENT_GALLERY_STATUS_OPTIONS,
   EVENT_LIFECYCLE_MODES,
   EVENT_LIVESTREAM_PROVIDER_OPTIONS,
   EVENT_LIVESTREAM_STATUS_OPTIONS,
@@ -484,18 +484,13 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         </div>
       </FormSection>
 
-      <FormSection title="Media Configuration" description="Hero media, gallery foundations, and YouTube livestream configuration for event-day viewing.">
+      <FormSection title="Media Configuration" description="Hero media, gallery download permissions, and YouTube livestream configuration.">
         <div className="grid gap-5 sm:grid-cols-2">
           <Field label="Hero image" error={errors.heroImage}>
             <input value={event.heroImage} onChange={(e) => update("heroImage", e.target.value)} className={inputClass} placeholder="https://... or /images/event-hero.jpg" />
           </Field>
           <Field label="Cover video" error={errors.coverVideo}>
             <input value={event.coverVideo} onChange={(e) => update("coverVideo", e.target.value)} className={inputClass} placeholder="https://... or /videos/event-film.mp4" />
-          </Field>
-          <Field label="Gallery status">
-            <select value={event.media.galleryStatus} onChange={(e) => updateMedia("galleryStatus", e.target.value as EventInput["media"]["galleryStatus"])} className={inputClass}>
-              {EVENT_GALLERY_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-            </select>
           </Field>
           <Field label="Gallery cover image" error={errors["media.galleryCoverImage"]}>
             <input value={event.media.galleryCoverImage} onChange={(e) => updateMedia("galleryCoverImage", e.target.value)} className={inputClass} />
@@ -506,8 +501,8 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="flex min-h-12 items-center gap-3 border border-white/10 bg-white/[0.035] px-4 text-sm text-white/70">
-            <input type="checkbox" checked={event.media.galleryEnabled} onChange={(e) => updateMedia("galleryEnabled", e.target.checked)} className="h-4 w-4 accent-[var(--accent-gold)]" />
-            Gallery foundation
+            <input type="checkbox" checked={event.media.galleryDownloadsEnabled} onChange={(e) => updateMedia("galleryDownloadsEnabled", e.target.checked)} className="h-4 w-4 accent-[var(--accent-gold)]" />
+            Allow guests to download eligible gallery photos
           </label>
           <label className="flex min-h-12 items-center gap-3 border border-white/10 bg-white/[0.035] px-4 text-sm text-white/70">
             <input
@@ -574,10 +569,23 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
       ) : null}
 
       {eventId ? (
-        <FormSection title="Gallery Media" description="Upload optimized web photos for this Event Gallery. Original archives, RAW storage, and bulk downloads are intentionally excluded.">
+        <FormSection title="Gallery Media" description="Enable the Gallery section and publish this event to make visible photos available to guests.">
+          <SmugMugAlbum key={eventId} eventId={eventId} />
           <EventGalleryManager eventId={eventId} />
         </FormSection>
       ) : null}
+
+      <FormSection title="Instagram Promotion" description="Guests can visit your profile before opening the gallery. Following the account is optional.">
+        <Field label="Promotion">
+          <label className="flex min-h-11 items-center gap-3">
+            <input type="checkbox" checked={event.media.instagramPromotionEnabled} onChange={(e) => updateMedia("instagramPromotionEnabled", e.target.checked)} />
+            Show Instagram promotion before the gallery
+          </label>
+        </Field>
+        <Field label="Instagram profile URL" error={errors["media.instagramProfileUrl"]}>
+          <input type="url" value={event.media.instagramProfileUrl} onChange={(e) => updateMedia("instagramProfileUrl", e.target.value)} className={inputClass} placeholder="https://www.instagram.com/yourprofile/" />
+        </Field>
+      </FormSection>
 
       {eventId ? (
         <FormSection title="Announcements" description="Plain text event-day updates displayed publicly only after publication.">

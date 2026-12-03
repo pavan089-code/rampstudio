@@ -1,8 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import Image from "../../components/PortfolioImage";
-import { portfolioAsset } from "@/lib/portfolio-assets";
+import Image from "next/image";
 
 const services = [
   {
@@ -90,7 +89,7 @@ export default function Services() {
               {/* Image */}
               <div className="relative aspect-[4/3] overflow-hidden">
                 <Image
-                  src={portfolioAsset(service.image)}
+                  src={service.image}
                   alt={service.title}
                   fill
                   sizes="(max-width: 768px) 100vw,

@@ -3,11 +3,13 @@ import "server-only";
 import { FieldValue } from "firebase-admin/firestore";
 
 import { getAdminDb } from "@/lib/firebase-admin";
+import { isEventIdentifier, isPublicGallery } from "./gallery-policy";
 
 export const EVENT_ANALYTICS_COLLECTION = "eventAnalytics";
 
 export const EVENT_ANALYTICS_TYPES = [
   "page_view",
+  "qr_scan",
   "gallery_open",
   "livestream_open",
   "map_click",
@@ -30,29 +32,25 @@ export function isEventAnalyticsType(value: unknown): value is EventAnalyticsTyp
   return typeof value === "string" && EVENT_ANALYTICS_TYPES.includes(value as EventAnalyticsType);
 }
 
-export async function assertPublishedEventForAnalytics(eventId: string) {
-  if (!/^[A-Za-z0-9_-]{6,80}$/.test(eventId)) return null;
-
-  const snapshot = await getAdminDb().collection("events").doc(eventId).get();
-  if (!snapshot.exists) return null;
-
-  const data = snapshot.data();
-  if (data?.published !== true || data.status !== "published") return null;
-
-  return snapshot;
-}
-
 export async function recordEventAnalytics(eventId: string, type: EventAnalyticsType) {
-  await getAdminDb()
-    .collection(EVENT_ANALYTICS_COLLECTION)
-    .doc(eventId)
-    .set(
+  if (!isEventIdentifier(eventId)) return false;
+  const db = getAdminDb();
+  const event = db.collection("events").doc(eventId);
+  const analytics = db.collection(EVENT_ANALYTICS_COLLECTION).doc(eventId);
+  return db.runTransaction(async (transaction) => {
+    const data = (await transaction.get(event)).data();
+    if (data?.published !== true || data.status !== "published" || data.deletingGallery === true) return false;
+    if ((type === "gallery_open" || type === "photo_download") && !isPublicGallery(data)) return false;
+    transaction.set(
+      analytics,
       {
         eventId,
-        [`counts.${type}`]: FieldValue.increment(1),
+        counts: { [type]: FieldValue.increment(1) },
         lastEventType: type,
         lastUpdatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }
     );
+    return true;
+  });
 }

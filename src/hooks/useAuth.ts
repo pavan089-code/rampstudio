@@ -83,7 +83,7 @@ export function useAuthGuard() {
       return;
     }
 
-    void deleteAdminSession();
+    void deleteAdminSession().catch(() => {});
     router.replace("/admin/login");
   }, [authState.status, router]);
 
@@ -94,7 +94,8 @@ export function useLogout() {
   const router = useRouter();
 
   return async () => {
-    await Promise.allSettled([signOut(auth), deleteAdminSession()]);
+    await deleteAdminSession();
+    await signOut(auth);
     router.replace("/admin/login");
     router.refresh();
   };
