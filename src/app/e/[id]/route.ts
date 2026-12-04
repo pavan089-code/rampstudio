@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPublicEventSlugById } from "@/lib/events/event-server-service";
 import { isEventIdentifier } from "@/lib/events/gallery-policy";
+import { EVENT_PUBLIC_ORIGIN } from "@/lib/events/public-url";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   }
   if (!slug) return unavailable();
   // A temporary redirect ensures a later slug change is reflected by existing codes.
-  const target = new URL(`/events/${encodeURIComponent(slug)}`, request.url);
+  const target = new URL(`/events/${encodeURIComponent(slug)}`, EVENT_PUBLIC_ORIGIN);
   if (new URL(request.url).searchParams.get("source") === "qr") {
     target.searchParams.set("source", "qr");
     target.hash = "gallery";
