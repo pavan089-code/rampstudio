@@ -31,6 +31,9 @@ export function formatTimeRange(startTime: string, endTime: string): string {
 }
 
 export function getScheduleDateLabel(item: EventScheduleItem): string {
+  if (item.endDate && item.endDate !== item.date) {
+    return [getEventDateTimeLabel(item.date, item.startTime), getEventDateTimeLabel(item.endDate, item.endTime)].join(" – ");
+  }
   return [formatEventDate(item.date), formatTimeRange(item.startTime, item.endTime)]
     .filter(Boolean)
     .join(" / ");

@@ -196,3 +196,46 @@ h1, h2, h3, h4 {
 
 .event-theme-midnight { background-color: #07090d; }
 .event-theme-classic-ivory { background-color: #17130e; }
+
+/* The builder preview and the public invitation share the same width-based composition. */
+.invitation-hero { container-type: inline-size; min-height: 100svh; overflow-wrap: anywhere; }
+.invitation-photo { object-position: var(--photo-position) center; }
+.invitation-art { background-size: cover; background-position: center; pointer-events: none; }
+.invitation-veil { background: linear-gradient(to top, rgb(9 8 7 / .95), rgb(9 8 7 / calc(.68 + var(--veil) * .26)) 48%, rgb(9 8 7 / calc(var(--veil) * .4))); }
+.invitation-hero[data-light] .invitation-veil { background: linear-gradient(to top, #f3eadc, rgb(245 236 224 / calc(.86 + var(--veil) * .13)) 48%, rgb(245 236 224 / calc(var(--veil) * .4))); }
+.invitation-copy { padding: 9rem clamp(1.25rem, 5cqw, 4rem) clamp(3rem, 8cqw, 7rem); }
+.invitation-copy h1 { font-size: clamp(2.7rem, 11cqw, 8.5rem); }
+.invitation-hero[data-light] .invitation-copy :is(p, h1, a) { color: #392e25; }
+.invitation-hero[data-light] .invitation-copy :is(div, a) { border-color: #897761; }
+.invitation-hero[data-light] .invitation-copy a:hover { background: #392e25; color: #fff8ec; }
+@container (max-width: 639px) {
+  .invitation-photo { object-position: var(--mobile-photo-position) center; }
+  .invitation-art { background-position: 78% top; }
+  .invitation-copy { padding-top: 8rem; }
+  .invitation-copy h1 { line-height: 1.01; }
+  .invitation-message { font-size: 1.375rem; }
+  .invitation-copy > div { grid-template-columns: 1fr; gap: .6rem; margin-top: 1.5rem; padding-block: 1rem; }
+  .invitation-copy > p, .invitation-copy > a { margin-top: 1.25rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .invitation-hero[data-motion] .invitation-art { animation: invitation-drift 22s ease-in-out infinite alternate; }
+  @keyframes invitation-drift { to { transform: scale(1.045); } }
+}
+.event-microsite, .event-builder { overflow-wrap: anywhere; }
+.event-builder :is(input, select, textarea, fieldset) { min-width: 0; max-width: 100%; }
+.event-builder .grid > * { min-width: 0; }
+@media (max-width: 639px) {
+  .event-builder input, .event-builder select, .event-builder textarea { font-size: 16px; }
+  .event-builder > section { padding-inline: 1rem; }
+}
+
+.invitation-preview .invitation-hero { min-height: 680px; }
+
+.invitation-hero:has(.invitation-veil) .invitation-copy { background: linear-gradient(90deg, rgb(9 8 7 / .70), transparent 92%); }
+.invitation-hero[data-light] .invitation-copy { background: linear-gradient(90deg, rgb(245 236 224 / .84), transparent 92%); }
+
+@container (min-width: 640px) {
+  .invitation-details { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 48rem; }
+  .invitation-subtitle { font-size: 1.125rem; }
+  .invitation-message { font-size: 1.875rem; }
+}

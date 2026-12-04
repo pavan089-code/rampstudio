@@ -170,7 +170,7 @@ export default function EventGallery({
             </div>
 
             <div
-              className="relative flex flex-1 items-center justify-center"
+              className="relative flex min-h-0 flex-1 items-center justify-center"
               onTouchStart={(event) => setTouchStart(event.changedTouches[0].clientX)}
               onTouchEnd={handleTouchEnd}
             >
@@ -185,7 +185,7 @@ export default function EventGallery({
                 </button>
               ) : null}
 
-              <div className="relative flex h-[74vh] w-full max-w-6xl items-center justify-center">
+              <div className="absolute inset-y-0 mx-auto flex h-full w-full max-w-6xl items-center justify-center">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={`${activeMedia.downloadUrl}?w=1440`} srcSet={getGalleryImageSrcSet(activeMedia.downloadUrl)}
                   sizes="(min-width: 1280px) 1152px, 92vw" alt={getAltText(activeMedia)} className="max-h-full max-w-full object-contain" />
@@ -203,7 +203,7 @@ export default function EventGallery({
               ) : null}
             </div>
 
-            <div className="mx-auto max-w-3xl pb-3 text-center">
+            <div className="mx-auto max-h-[22dvh] max-w-3xl overflow-y-auto pb-3 text-center">
               {activeMedia.caption ? <p className="font-serif text-xl text-white sm:text-2xl">{activeMedia.caption}</p> : null}
             </div>
           </div>

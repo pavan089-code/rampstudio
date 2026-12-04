@@ -73,6 +73,7 @@ export type EventScheduleItem = {
   title: string;
   description: string;
   date: string;
+  endDate?: string;
   startTime: string;
   endTime: string;
   location: string;
@@ -129,6 +130,13 @@ export type EventMediaConfig = {
   highlightVideoUrl: string;
 };
 
+export type InvitationBackground = {
+  overlay: number;
+  position: "left" | "center" | "right";
+  mobilePosition: "left" | "center" | "right";
+  animated: boolean;
+};
+
 export type EventDocument = {
   title: string;
   slug: string;
@@ -142,6 +150,7 @@ export type EventDocument = {
   venue: string;
   mapLink: string;
   theme: string;
+  background?: InvitationBackground;
   published: boolean;
   heroImage: string;
   coverVideo: string;

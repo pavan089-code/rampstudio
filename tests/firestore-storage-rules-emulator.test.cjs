@@ -253,6 +253,74 @@ test("Ramp Studio V1 candidate rules and server authorization", { skip: !enabled
   };
   const login = async (client) => sendJson("/api/admin/session", "POST", { idToken: await client.auth.currentUser.getIdToken() });
 
+  await t.test("Event Builder create and edit round-trip through Firestore and the published slug", async () => {
+    const { createEmptyEvent, moveItem, eventService } = require("./helpers/event-domain.cjs");
+    const service = eventService(manager.firestore);
+    const input = { ...createEmptyEvent(), title: "Studio celebration", slug: "builder-" + suffix };
+    const row = { id: "ceremony", title: "Ceremony", description: "", date: "2027-01-30",
+      startTime: "20:00", endTime: "01:00", endDate: "2027-01-31", location: "", order: 0 };
+    input.schedule = [row, { ...row, id: "dinner", title: "Dinner", order: 1 }];
+    const eventId = await service.create(input);
+    await status(request("/events/" + input.slug), 404);
+    await assert.rejects(service.create(input), /already in use/);
+    const loaded = await service.getById(eventId);
+    const createdAt = loaded.createdAt.toMillis();
+    loaded.theme = "mandala";
+    loaded.background = { overlay: 67, position: "right", mobilePosition: "left", animated: false };
+    loaded.schedule = moveItem(loaded.schedule, 1, -1);
+    loaded.sections.schedule = true;
+    await service.update(eventId, { ...loaded, published: true, status: "published" });
+    const edited = await service.getById(eventId);
+    assert.deepEqual(edited.background, loaded.background);
+    assert.equal(edited.theme, "mandala");
+    assert.equal(edited.createdAt.toMillis(), createdAt);
+    assert.deepEqual(edited.schedule.map(item => item.id), ["dinner", "ceremony"]);
+    assert.equal(edited.schedule[0].endDate, row.endDate);
+    const page = await request("/events/" + input.slug);
+    assert.equal(page.status, 200);
+    const markup = await page.text();
+    assert.match(markup, /Dinner/);
+    assert.match(markup, /invitations\/mandala\.webp/);
+    await service.update(eventId, { ...edited, sections: { ...edited.sections, schedule: false } });
+    const hidden = await request("/events/" + input.slug);
+    assert.equal(hidden.status, 200);
+    assert.doesNotMatch(await hidden.text(), /id="schedule"/);
+  });
+
+  await t.test("a design selected at creation survives edits, unpublication and republication", async () => {
+    const { createEmptyEvent, eventService } = require("./helpers/event-domain.cjs");
+    const service = eventService(manager.firestore);
+    const input = { ...createEmptyEvent(), title: "Design review", slug: "review-" + suffix, theme: "rose",
+      hosts: [{ id: "family", name: "Host family", role: "Hosts", description: "", image: "", order: 0 }],
+      background: { overlay: 65, position: "left", mobilePosition: "right", animated: false } };
+    const id = await service.create(input);
+    const url = "/events/" + input.slug;
+    const initial = await service.getById(id);
+    assert.equal(initial.theme, "rose");
+    assert.deepEqual(initial.background, input.background);
+    const background = { ...input.background, position: "center" };
+    for (const [theme, mode] of [["rose", "before"], ["temple", "live"], ["moonlight", "after"], ["arc", "before"]]) {
+      await service.update(id, { ...await service.getById(id), theme, background, status: "published", published: true,
+        lifecycle: { ...input.lifecycle, mode } });
+      const current = await service.getById(id);
+      assert.equal(current.theme, theme);
+      assert.deepEqual(current.background, background);
+      assert.deepEqual(current.hosts, input.hosts);
+      const response = await request(url);
+      assert.equal(response.status, 200);
+      const html = await response.text();
+      assert.ok(html.includes("/invitations/" + theme + ".webp"));
+      assert.ok(html.includes('data-event-lifecycle="' + mode + '"'));
+      await service.update(id, { ...current, published: false, status: "draft" });
+      await status(request(url), 404);
+      assert.equal((await service.getById(id)).theme, theme);
+    }
+    const draft = await service.getById(id);
+    await service.update(id, { ...draft, published: true, status: "published" });
+    assert.deepEqual((await service.getById(id)).background, background);
+    assert.match(await (await request(url)).text(), /invitations\/arc\.webp/);
+  });
+
   await t.test("an unconfigured SmugMug connection leaves the invitation, YouTube player and Firebase gallery available", async () => {
     const connection = db.doc(`${event}/integrations/smugmug`);
     await connection.set({ albumKey: "fixture", publicLinkAcknowledged: true });

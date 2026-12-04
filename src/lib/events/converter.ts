@@ -3,6 +3,8 @@ import type { DocumentData, FirestoreDataConverter, QueryDocumentSnapshot, Snaps
 import {
   DEFAULT_EVENT_LIFECYCLE,
   DEFAULT_EVENT_MEDIA,
+  normalizeBackground,
+  resolveEventTheme,
   DEFAULT_EVENT_PRESENTATION,
   DEFAULT_EVENT_SECTIONS,
   DEFAULT_EVENT_VENUE_DETAILS,
@@ -72,13 +74,14 @@ function normalizeSchedule(value: unknown): EventScheduleItem[] {
         title: stringValue(scheduleItem.title).trim(),
         description: stringValue(scheduleItem.description).trim(),
         date: stringValue(scheduleItem.date).trim(),
+        endDate: stringValue(scheduleItem.endDate).trim(),
         startTime: stringValue(scheduleItem.startTime).trim(),
         endTime: stringValue(scheduleItem.endTime).trim(),
         location: stringValue(scheduleItem.location).trim(),
         order: numberValue(scheduleItem.order, index),
       };
     })
-    .filter((item) => item.title || item.description || item.date || item.startTime || item.location)
+    .filter((item) => item.title || item.description || item.date || item.endDate || item.startTime || item.endTime || item.location)
     .sort((first, second) => first.order - second.order);
 }
 
@@ -121,7 +124,8 @@ export function normalizeEventDocument(data: Record<string, unknown>): EventDocu
     timezone,
     venue,
     mapLink,
-    theme: stringValue(data.theme) || "cinematic-gold",
+    theme: resolveEventTheme(data.theme).value,
+    ...(data.background ? { background: normalizeBackground(data.background) } : {}),
     published: typeof data.published === "boolean" ? data.published : status === "published",
     heroImage: stringValue(data.heroImage ?? data.coverImage),
     coverVideo: stringValue(data.coverVideo),

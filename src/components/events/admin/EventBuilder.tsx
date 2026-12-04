@@ -5,11 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
+import InvitationDesigner from "./InvitationDesigner";
 import EventAnnouncementsManager from "@/components/events/admin/EventAnnouncementsManager";
 import EventAnalyticsSummary from "@/components/events/admin/EventAnalyticsSummary";
 import EventGalleryManager from "@/components/events/admin/EventGalleryManager";
 import SmugMugAlbum from "@/components/events/admin/SmugMugAlbum";
 import EventQrCode from "@/components/events/admin/EventQrCode";
+import { moveItem, reorder } from "@/lib/events/ordering";
 import { useAdminClientAuth } from "@/hooks/useAuth";
 import {
   createEmptyEvent,
@@ -18,7 +20,6 @@ import {
   EVENT_LIVESTREAM_STATUS_OPTIONS,
   EVENT_SECTION_OPTIONS,
   EVENT_STATUS_OPTIONS,
-  EVENT_THEMES,
   EVENT_TIMEZONES,
   EVENT_TYPES,
   EventService,
@@ -31,7 +32,6 @@ import type {
   EventInput,
   EventScheduleItem,
   EventSectionKey,
-  EventValidationErrors,
 } from "@/types/event";
 
 const inputClass = "field-surface w-full px-4 py-3";
@@ -39,7 +39,7 @@ const textareaClass = `${inputClass} min-h-28 resize-y`;
 
 function FormSection({ title, description, children }: { title: string; description: string; children: ReactNode }) {
   return (
-    <section className="border border-white/10 bg-white/[0.025] p-5 sm:p-7">
+    <section id={generateEventSlug(title)} className="scroll-mt-20 border border-white/10 bg-white/[0.025] p-5 sm:p-7">
       <div className="max-w-2xl">
         <h2 className="font-serif text-2xl text-white">{title}</h2>
         <p className="mt-2 text-sm leading-6 text-white/45">{description}</p>
@@ -51,7 +51,7 @@ function FormSection({ title, description, children }: { title: string; descript
 
 function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="grid gap-2 text-sm text-white/65">
+    <label data-invalid={error ? true : undefined} className="grid gap-2 text-sm text-white/65">
       <span>{label}</span>
       {children}
       {error ? <span className="text-xs text-red-300">{error}</span> : hint ? <span className="text-xs text-white/35">{hint}</span> : null}
@@ -65,7 +65,7 @@ function IconButton({ label, onClick, disabled, children }: { label: string; onC
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex h-10 w-10 items-center justify-center border border-white/10 text-white/55 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+      className="inline-flex h-11 w-11 items-center justify-center border border-white/10 text-white/55 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
       aria-label={label}
       title={label}
     >
@@ -95,10 +95,6 @@ function newScheduleItem(order: number): EventScheduleItem {
   };
 }
 
-function reorder<T extends { order: number }>(items: T[]): T[] {
-  return items.map((item, index) => ({ ...item, order: index }));
-}
-
 function joinDateTime(date: string, time: string): string {
   return date ? [date, time].filter(Boolean).join("T") : "";
 }
@@ -106,12 +102,13 @@ function joinDateTime(date: string, time: string): string {
 export default function EventBuilder({ eventId }: { eventId?: string }) {
   const router = useRouter();
   const [event, setEvent] = useState<EventInput>(createEmptyEvent());
-  const [errors, setErrors] = useState<EventValidationErrors>({});
+  const [attemptedSave, setAttemptedSave] = useState(false);
+  const errors = attemptedSave ? validateEvent(event) : {};
   const [loading, setLoading] = useState(Boolean(eventId));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [slugEdited, setSlugEdited] = useState(Boolean(eventId));
-  const [savedEvent, setSavedEvent] = useState<{ title: string; published: boolean } | null>(null);
+  const [savedEvent, setSavedEvent] = useState<{ title: string; slug: string; published: boolean } | null>(null);
   const { status } = useAdminClientAuth();
 
   useEffect(() => {
@@ -134,7 +131,7 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         }
         const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...input } = record;
         setEvent(input);
-        setSavedEvent({ title: record.title, published: record.published && record.status === "published" });
+        setSavedEvent({ title: record.title, slug: record.slug, published: record.published && record.status === "published" });
       })
       .catch(() => setSaveError("Unable to load this event."))
       .finally(() => setLoading(false));
@@ -142,7 +139,6 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
 
   function update<K extends keyof EventInput>(key: K, value: EventInput[K]) {
     setEvent((current) => ({ ...current, [key]: value }));
-    setErrors((current) => ({ ...current, [key]: undefined }));
   }
 
   function updateEventTiming(key: "eventDate" | "eventTime" | "eventEndDate" | "eventEndTime", value: string) {
@@ -158,7 +154,6 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         },
       };
     });
-    setErrors((current) => ({ ...current, [key]: undefined }));
   }
 
   function updateTitle(title: string) {
@@ -167,7 +162,6 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
       title,
       slug: slugEdited ? current.slug : generateEventSlug(title),
     }));
-    setErrors((current) => ({ ...current, title: undefined, slug: undefined }));
   }
 
   function updatePresentation(key: keyof EventInput["presentation"], value: string) {
@@ -182,7 +176,6 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
       ...current,
       venueDetails: { ...current.venueDetails, [key]: value },
     }));
-    setErrors((current) => ({ ...current, [`venueDetails.${key}`]: undefined }));
   }
 
   function updateLifecycle(key: keyof EventInput["lifecycle"], value: EventInput["lifecycle"][keyof EventInput["lifecycle"]]) {
@@ -198,7 +191,6 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
       ...current,
       media: { ...current.media, [key]: value },
     }));
-    setErrors((current) => ({ ...current, [`media.${key}`]: undefined }));
   }
 
   function updateSection(key: EventSectionKey, value: boolean) {
@@ -213,7 +205,6 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
       ...current,
       hosts: current.hosts.map((host, hostIndex) => hostIndex === index ? { ...host, [key]: value } : host),
     }));
-    setErrors((current) => ({ ...current, [`hosts.${index}.${key}`]: undefined }));
   }
 
   function updateSchedule(index: number, key: keyof EventScheduleItem, value: string) {
@@ -221,15 +212,6 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
       ...current,
       schedule: current.schedule.map((item, itemIndex) => itemIndex === index ? { ...item, [key]: value } : item),
     }));
-    setErrors((current) => ({ ...current, [`schedule.${index}.${key}`]: undefined }));
-  }
-
-  function moveItem<T extends { order: number }>(items: T[], index: number, direction: -1 | 1): T[] {
-    const next = [...items];
-    const targetIndex = index + direction;
-    if (targetIndex < 0 || targetIndex >= next.length) return items;
-    [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
-    return reorder(next);
   }
 
   async function handleSubmit(submitEvent: FormEvent<HTMLFormElement>) {
@@ -240,15 +222,19 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
     }
 
     const nextErrors = validateEvent(event);
-    setErrors(nextErrors);
+    setAttemptedSave(true);
     setSaveError("");
-    if (hasEventValidationErrors(nextErrors)) return;
+    if (hasEventValidationErrors(nextErrors)) {
+      const form = submitEvent.currentTarget;
+      requestAnimationFrame(() => form.querySelector<HTMLElement>("[data-invalid] input, [data-invalid] select, [data-invalid] textarea")?.focus());
+      return;
+    }
 
     setSaving(true);
     try {
       if (eventId) {
         await EventService.update(eventId, event);
-        setSavedEvent({ title: event.title, published: event.published && event.status === "published" });
+        setSavedEvent({ title: event.title, slug: event.slug, published: event.published && event.status === "published" });
       } else {
         const createdId = await EventService.create(event);
         router.push(`/admin/events/${createdId}`);
@@ -267,8 +253,12 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
     return <div className="flex min-h-72 items-center justify-center gap-3 text-sm text-white/45"><Loader2 className="h-4 w-4 animate-spin" />Loading event</div>;
   }
 
+  if (eventId && !savedEvent) {
+    return <p role="alert" className="text-sm text-red-200">{saveError || "Unable to load this event."}</p>;
+  }
+
   return (
-    <form onSubmit={handleSubmit} noValidate className="mx-auto max-w-5xl space-y-6">
+    <form onSubmit={handleSubmit} noValidate className="event-builder mx-auto max-w-5xl space-y-6">
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <Link href="/admin/events" className="inline-flex items-center gap-2 text-sm text-white/45 transition hover:text-white">
@@ -278,8 +268,8 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
           <h1 className="mt-2 font-serif text-4xl sm:text-5xl">{eventId ? "Edit event" : "Create event"}</h1>
         </div>
         <div className="flex gap-2">
-          {eventId && event.slug && event.published ? (
-            <a href={`/events/${event.slug}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 border border-white/10 px-4 py-3 text-sm transition hover:border-white/25">
+          {eventId && savedEvent?.published ? (
+            <a href={`/events/${savedEvent.slug}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 border border-white/10 px-4 py-3 text-sm transition hover:border-white/25">
               <Eye className="h-4 w-4" /> View
             </a>
           ) : null}
@@ -291,6 +281,12 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
       </div>
 
       {saveError ? <p role="alert" className="border border-red-400/25 bg-red-400/[0.08] px-4 py-3 text-sm text-red-100">{saveError}</p> : null}
+
+      <nav aria-label="Event builder sections" className="flex flex-wrap gap-x-5 gap-y-3 border-y border-white/10 py-4 text-sm text-white/65">
+        {["General", "Invitation", "Background", "Hosts / People", "Schedule", "Venue", "Public Sections", "Media Configuration", "Publishing"].map((title) => (
+          <a key={title} className="inline-flex min-h-11 items-center hover:text-white focus-visible:text-white" href={`#${generateEventSlug(title)}`}>{title}</a>
+        ))}
+      </nav>
 
       <FormSection title="General" description="Core event identity, URL, timing, lifecycle, and publishing state.">
         <div className="grid gap-5 sm:grid-cols-2">
@@ -306,11 +302,6 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
           <Field label="Event type" error={errors.eventType}>
             <select value={event.eventType} onChange={(e) => update("eventType", e.target.value)} className={inputClass}>
               {EVENT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
-            </select>
-          </Field>
-          <Field label="Theme" error={errors.theme}>
-            <select value={event.theme} onChange={(e) => update("theme", e.target.value)} className={inputClass}>
-              {EVENT_THEMES.map((theme) => <option key={theme.value} value={theme.value}>{theme.label}</option>)}
             </select>
           </Field>
           <Field label="Event date" error={errors.eventDate}>
@@ -343,7 +334,7 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         </div>
       </FormSection>
 
-      <FormSection title="Presentation" description="Editorial copy for future cinematic event sections. The current public page safely falls back to the event title.">
+      <FormSection title="Invitation" description="Write the introduction, invitation message, and story guests will read.">
         <div className="grid gap-5 sm:grid-cols-2">
           <Field label="Eyebrow">
             <input value={event.presentation.eyebrow} onChange={(e) => updatePresentation("eyebrow", e.target.value)} className={inputClass} placeholder="A private celebration" />
@@ -355,7 +346,7 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         <Field label="Headline">
           <input value={event.presentation.headline} onChange={(e) => updatePresentation("headline", e.target.value)} className={inputClass} placeholder="A cinematic celebration of love" />
         </Field>
-        <Field label="Subtitle">
+        <Field label="Short description">
           <textarea value={event.presentation.subtitle} onChange={(e) => updatePresentation("subtitle", e.target.value)} className={textareaClass} />
         </Field>
         <Field label="Invitation / event message">
@@ -364,6 +355,10 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         <Field label="Story">
           <textarea value={event.presentation.story} onChange={(e) => updatePresentation("story", e.target.value)} className={`${textareaClass} min-h-36`} />
         </Field>
+      </FormSection>
+
+      <FormSection title="Background" description="Preview a design with your invitation copy, then save the event to apply your selection.">
+        <InvitationDesigner event={event} onDesign={(theme, background) => setEvent(current => ({ ...current, theme, background }))} />
       </FormSection>
 
       <FormSection title="Hosts / People" description="Flexible people or family groups for weddings, birthdays, temple events, anniversaries, corporate events, and other experiences.">
@@ -375,7 +370,7 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         {event.hosts.length === 0 ? <p className="border border-dashed border-white/10 p-5 text-sm text-white/40">No hosts or people added yet.</p> : null}
         {event.hosts.map((host, index) => (
           <div key={host.id} className="grid gap-4 border border-white/10 bg-black/20 p-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs uppercase tracking-[0.18em] text-white/40">Host {index + 1}</p>
               <div className="flex gap-2">
                 <IconButton label="Move host up" onClick={() => setEvent((current) => ({ ...current, hosts: moveItem(current.hosts, index, -1) }))} disabled={index === 0}><ChevronUp className="h-4 w-4" /></IconButton>
@@ -401,7 +396,7 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         ))}
       </FormSection>
 
-      <FormSection title="Schedule" description="Simple ordered event timeline entries for public display in a future microsite phase.">
+      <FormSection title="Schedule" description="Add event functions in display order. Times use the event timezone.">
         <div className="flex justify-end">
           <button type="button" onClick={() => setEvent((current) => ({ ...current, schedule: [...current.schedule, newScheduleItem(current.schedule.length)] }))} className="inline-flex min-h-11 items-center gap-2 border border-white/10 px-4 text-sm text-white/70 transition hover:border-white/25 hover:text-white">
             <Plus className="h-4 w-4" /> Add schedule item
@@ -410,7 +405,7 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         {event.schedule.length === 0 ? <p className="border border-dashed border-white/10 p-5 text-sm text-white/40">No schedule items added yet.</p> : null}
         {event.schedule.map((item, index) => (
           <div key={item.id} className="grid gap-4 border border-white/10 bg-black/20 p-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs uppercase tracking-[0.18em] text-white/40">Schedule {index + 1}</p>
               <div className="flex gap-2">
                 <IconButton label="Move schedule item up" onClick={() => setEvent((current) => ({ ...current, schedule: moveItem(current.schedule, index, -1) }))} disabled={index === 0}><ChevronUp className="h-4 w-4" /></IconButton>
@@ -424,6 +419,9 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
             <div className="grid gap-4 sm:grid-cols-4">
               <Field label="Date" error={errors[`schedule.${index}.date`]}>
                 <input type="date" value={item.date} onChange={(e) => updateSchedule(index, "date", e.target.value)} className={inputClass} />
+              </Field>
+              <Field label="End date (optional)" error={errors[`schedule.${index}.endDate`]}>
+                <input type="date" value={item.endDate || ""} onChange={(e) => updateSchedule(index, "endDate", e.target.value)} className={inputClass} />
               </Field>
               <Field label="Start" error={errors[`schedule.${index}.startTime`]}>
                 <input type="time" value={item.startTime} onChange={(e) => updateSchedule(index, "startTime", e.target.value)} className={inputClass} />
@@ -468,7 +466,7 @@ export default function EventBuilder({ eventId }: { eventId?: string }) {
         </Field>
       </FormSection>
 
-      <FormSection title="Public Sections" description="Controls for upcoming public microsite sections. RSVP and guest features are intentionally excluded.">
+      <FormSection title="Public Sections" description="Choose the sections available to guests. Some sections also require content or media settings.">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {EVENT_SECTION_OPTIONS.map((section) => (
             <label key={section.key} className="flex min-h-12 items-center gap-3 border border-white/10 bg-white/[0.035] px-4 text-sm text-white/70">

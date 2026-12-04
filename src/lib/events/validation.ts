@@ -29,8 +29,9 @@ function isValidMediaLocation(value: string): boolean {
 
 function isValidDateValue(value: string): boolean {
   if (!value) return true;
-  const date = new Date(`${value}T00:00:00`);
-  return !Number.isNaN(date.getTime());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 function isValidTimeValue(value: string): boolean {
@@ -81,10 +82,15 @@ export function validateEvent(input: EventInput): EventValidationErrors {
     }
   });
   input.schedule.forEach((item, index) => {
-    if (!item.title.trim() && (item.date || item.startTime || item.location || item.description)) {
+    if (!item.title.trim() && (item.date || item.endDate || item.startTime || item.endTime || item.location || item.description)) {
       errors[`schedule.${index}.title`] = "Add a title or remove this schedule item.";
     }
     if (item.date && !isValidDateValue(item.date)) errors[`schedule.${index}.date`] = "Enter a valid date.";
+    if (item.endDate && !isValidDateValue(item.endDate)) {
+      errors[`schedule.${index}.endDate`] = "Enter a valid end date.";
+    } else if (item.endDate && (!item.date || item.endDate < item.date)) {
+      errors[`schedule.${index}.endDate`] = "Choose a start date on or before the end date.";
+    }
     if (item.startTime && !isValidTimeValue(item.startTime)) errors[`schedule.${index}.startTime`] = "Enter a valid start time.";
     if (item.endTime && !isValidTimeValue(item.endTime)) errors[`schedule.${index}.endTime`] = "Enter a valid end time.";
   });

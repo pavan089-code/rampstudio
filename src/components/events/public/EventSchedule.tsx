@@ -23,8 +23,9 @@ export default function EventSchedule({ event, lifecycle }: { event: Event; life
   if (schedule.length === 0) return null;
 
   const today = lifecycle.phase === "live" ? getTodayInTimezone(lifecycle.timezone) : "";
-  const todayItems = today ? schedule.filter((item) => item.date === today) : [];
-  const otherItems = today ? schedule.filter((item) => item.date !== today) : [];
+  const occursToday = (item: (typeof schedule)[number]) => Boolean(item.date && item.date <= today && today <= (item.endDate || item.date));
+  const todayItems = today ? schedule.filter(occursToday) : [];
+  const otherItems = today ? schedule.filter((item) => !occursToday(item)) : [];
   const displaySchedule = lifecycle.phase === "live" && todayItems.length > 0 ? todayItems : schedule;
   const title = lifecycle.phase === "live"
     ? todayItems.length > 0 ? "Today's schedule" : "Event-day timeline"

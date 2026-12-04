@@ -1,5 +1,6 @@
 import type {
   EventInput,
+  InvitationBackground,
   EventLifecycleConfig,
   EventMediaConfig,
   EventPresentation,
@@ -18,10 +19,33 @@ export const EVENT_TYPES = [
 ] as const;
 
 export const EVENT_THEMES = [
-  { value: "cinematic-gold", label: "Cinematic Gold" },
-  { value: "midnight", label: "Midnight" },
-  { value: "classic-ivory", label: "Classic Ivory" },
+  { value: "cinematic-gold", label: "Cinematic Gold", category: "Classic", color: "#16120f" },
+  { value: "midnight", label: "Midnight", category: "Classic", color: "#07090d" },
+  { value: "classic-ivory", label: "Classic Ivory", category: "Classic", color: "#17130e" },
+  { value: "mandala", label: "Gilded mandala", category: "Traditional", color: "#291611" },
+  { value: "temple", label: "Temple silk", category: "Traditional", color: "#1f2721" },
+  { value: "rose", label: "Rose stationery", category: "Floral", color: "#f4e3de" },
+  { value: "jasmine", label: "Jasmine garland", category: "Floral", color: "#ece6d6" },
+  { value: "embers", label: "Amber hour", category: "Cinematic", color: "#20140e" },
+  { value: "moonlight", label: "Blue hour", category: "Cinematic", color: "#0e1727" },
+  { value: "linen", label: "Folded linen", category: "Modern", color: "#eee5d6" },
+  { value: "arc", label: "Architect’s arch", category: "Modern", color: "#ded3c1" },
 ] as const;
+
+export function resolveEventTheme(value: unknown) {
+  return EVENT_THEMES.find(theme => theme.value === value) ?? EVENT_THEMES[0];
+}
+
+export function normalizeBackground(value: unknown): InvitationBackground {
+  const data = value && typeof value === "object" ? value as Partial<InvitationBackground> : {};
+  const position = (p: unknown) => p === "left" || p === "right" ? p : "center";
+  return {
+    overlay: typeof data.overlay === "number" && Number.isFinite(data.overlay) ? Math.max(0, Math.min(100, data.overlay)) : 45,
+    position: position(data.position),
+    mobilePosition: position(data.mobilePosition ?? data.position),
+    animated: data.animated === true,
+  };
+}
 
 export const EVENT_STATUS_OPTIONS = [
   { value: "draft", label: "Draft" },
@@ -151,7 +175,7 @@ export function createEmptyEvent(): EventInput {
     timezone: "Asia/Kolkata",
     venue: "",
     mapLink: "",
-    theme: "cinematic-gold",
+    theme: EVENT_THEMES[0].value,
     published: false,
     heroImage: "",
     coverVideo: "",

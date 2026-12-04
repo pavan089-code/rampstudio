@@ -64,7 +64,7 @@ export default function EventCountdown({ target, label }: { target: string; labe
               ["Minutes", countdown?.minutes],
               ["Seconds", countdown?.seconds],
             ].map(([unit, value]) => (
-              <div key={unit} className="bg-[#080706] p-5 text-center sm:p-7">
+              <div key={unit} className="bg-[#080706] px-2 py-5 text-center lg:p-7">
                 <p className="font-serif text-4xl text-white sm:text-5xl">{typeof value === "number" ? String(value).padStart(2, "0") : "--"}</p>
                 <p className="mt-3 text-[10px] uppercase tracking-[0.24em] text-white/38">{unit}</p>
               </div>

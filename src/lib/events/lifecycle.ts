@@ -1,4 +1,4 @@
-import type { Event, EventLifecycleMode, EventLifecyclePhase, ResolvedEventLifecycle } from "@/types/event";
+import type { EventInput, EventLifecycleMode, EventLifecyclePhase, ResolvedEventLifecycle } from "@/types/event";
 
 const DEFAULT_TIMEZONE = "Asia/Kolkata";
 const DEFAULT_EVENT_DURATION_MS = 24 * 60 * 60 * 1000;
@@ -102,13 +102,13 @@ function combineDateTime(date: string, time: string): string {
   return `${date}T${time || "00:00"}`;
 }
 
-function resolveStart(event: Event, timezone: string): number {
+function resolveStart(event: EventInput, timezone: string): number {
   const startValue = combineDateTime(event.eventDate, event.eventTime) || event.lifecycle.startDateTime;
   const startParts = parseDateTimeParts(startValue, "00:00");
   return startParts ? zonedDateTimeToUtc(startParts, timezone) : Number.NaN;
 }
 
-function resolveEnd(event: Event, timezone: string, startTime: number): { endTime: number; hasValidEnd: boolean; reason: string } {
+function resolveEnd(event: EventInput, timezone: string, startTime: number): { endTime: number; hasValidEnd: boolean; reason: string } {
   const endValue = combineDateTime(event.eventEndDate, event.eventEndTime) || event.lifecycle.endDateTime;
   const fallbackTime = event.eventEndDate && !event.eventEndTime ? "23:59" : "00:00";
   const endParts = parseDateTimeParts(endValue, fallbackTime);
@@ -127,7 +127,7 @@ function resolveEnd(event: Event, timezone: string, startTime: number): { endTim
   };
 }
 
-export function resolveEventLifecycle(event: Event, now: Date = new Date()): ResolvedEventLifecycle {
+export function resolveEventLifecycle(event: EventInput, now: Date = new Date()): ResolvedEventLifecycle {
   const mode = event.lifecycle.mode;
   const timezone = getSafeTimezone(event.lifecycle.timezone || event.timezone);
   const nowTime = now.getTime();

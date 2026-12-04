@@ -55,6 +55,7 @@ function prepareInput(input: EventInput): EventInput {
     venue: trim(normalized.venue),
     mapLink: trim(normalized.mapLink),
     theme: trim(normalized.theme),
+    ...(normalized.background ? { background: normalized.background } : {}),
     published: normalized.published,
     heroImage: trim(normalized.heroImage),
     coverVideo: trim(normalized.coverVideo),
@@ -76,18 +77,7 @@ function prepareInput(input: EventInput): EventInput {
         order: index,
       }))
       .filter((host) => host.name || host.role || host.description || host.image),
-    schedule: normalized.schedule
-      .map((item, index) => ({
-        id: item.id || `schedule-${index + 1}`,
-        title: trim(item.title),
-        description: trim(item.description),
-        date: trim(item.date),
-        startTime: trim(item.startTime),
-        endTime: trim(item.endTime),
-        location: trim(item.location),
-        order: index,
-      }))
-      .filter((item) => item.title || item.description || item.date || item.startTime || item.endTime || item.location),
+    schedule: normalized.schedule.map((item, order) => ({ ...item, order })),
     venueDetails: {
       name: trim(normalized.venueDetails.name),
       address: trim(normalized.venueDetails.address),
